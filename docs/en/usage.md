@@ -49,12 +49,14 @@ ai
 # Run a command inside the container
 ai <command> [arguments...]
 
-# Run a graphical or long-running command in background (detached)
+# Run a graphical or long-running command in background (completely detached from terminal)
 ai --bg <command> [arguments...]
 
 # Restore shared group write permissions
 ai --fix-perms
 ```
+
+> **Note:** The `--bg` option completely detaches the process from the host terminal via a new session (`setsid`), releasing the prompt immediately and allowing the terminal window to be closed without interrupting the background application.
 
 ### Restore shared folder write permissions
 

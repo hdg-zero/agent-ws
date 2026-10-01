@@ -276,17 +276,28 @@ Dans les versions récentes d'Electron/Chromium, l'application tente d'utiliser 
 
 Comme le conteneur Distrobox utilise le bus D-Bus de l'utilisateur `agent`, la requête réveille le service `xdg-desktop-portal-gtk.service` de l'utilisateur. Cependant, ce service systemd démarre **sur l'hôte** (en dehors du conteneur) où le socket Wayland n'est pas accessible directement pour lui, provoquant l'erreur `cannot open display:` et annulant la requête (erreur `Request ended (non-user cancelled)`).
 
-### Correction
+### Prise en charge automatique
 
-Il faut forcer le démarrage du portail GTK en arrière-plan **à l'intérieur** du conteneur (où le socket Wayland est correctement monté et accessible) afin qu'il traite les requêtes D-Bus localement.
+Le lanceur `agent-ia-enter` (utilisé par `ai`) ainsi que la configuration par défaut du compte IA dans `setup-agent-ia-env.sh` gèrent ce cas automatiquement :
+- Dès qu'une session Wayland est active, `agent-ia-enter` démarre `xdg-desktop-portal-gtk` en tâche de fond dans le conteneur avant d'exécuter la commande demandée.
+- Les fichiers `~/.bashrc` et `~/.bash_profile` de l'utilisateur IA intègrent également cette vérification pour les sessions interactives.
 
-Ajoutez le bloc suivant à la fin du fichier `/home/agent/.bash_profile` dans le conteneur :
+### Relance manuelle si nécessaire
+
+Si le portail a été arrêté ou doit être relancé manuellement :
 
 ```bash
-# Démarrer le portail GTK en arrière-plan dans le conteneur s'il n'est pas déjà lancé
-if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && ! pgrep -u "$USER" -f "/usr/lib/xdg-desktop-portal-[g]tk" >/dev/null; then
-    /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
-fi
+# Depuis la session hôte (recommandé) :
+ai --bg /usr/lib/xdg-desktop-portal-gtk -r
+
+# Ou depuis l'intérieur du conteneur :
+nohup /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+```
+
+Vous pouvez vérifier que le service écoute sur le bus D-Bus avec :
+
+```bash
+dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.ListNames | grep "impl.portal.desktop.gtk"
 ```
 
 ## Quand arrêter de déboguer et passer à une VM

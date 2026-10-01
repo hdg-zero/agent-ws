@@ -49,12 +49,14 @@ ai
 # Exécuter une commande dans le conteneur
 ai <commande> [arguments...]
 
-# Lancer une commande graphique ou longue en arrière-plan (détachée)
+# Lancer une commande graphique ou longue en arrière-plan (complètement détachée du terminal)
 ai --bg <commande> [arguments...]
 
 # Restaurer les droits d'écriture partagés
 ai --fix-perms
 ```
+
+> **Note :** L'option `--bg` détache complètement le processus du terminal hôte via une nouvelle session (`setsid`), libérant immédiatement le prompt et permettant de fermer la fenêtre de terminal sans interrompre l'application en arrière-plan.
 
 ### Restaurer les droits d'écriture du dossier partagé
 

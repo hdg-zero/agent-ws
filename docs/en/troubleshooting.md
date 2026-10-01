@@ -276,17 +276,28 @@ In recent versions of Electron/Chromium, applications attempt to use the XDG Des
 
 Because the Distrobox container shares the user's DBus session bus, the request wakes up the `xdg-desktop-portal-gtk.service` on the host side for the AI user. However, this systemd service starts **on the host** (outside the container) where it cannot access the Wayland socket directly, resulting in a `cannot open display:` error and aborting the request (`Request ended (non-user cancelled)` error).
 
-### Fix
+### Automatic handling
 
-Force the GTK portal service to run in the background **inside** the container (where the Wayland socket is properly mounted and accessible) so that DBus requests are handled locally.
+The `agent-ia-enter` launcher (used by `ai`) and the default AI user configuration in `setup-agent-ia-env.sh` handle this scenario automatically:
+- Whenever a Wayland session is active, `agent-ia-enter` starts `xdg-desktop-portal-gtk` in the background inside the container before executing the requested command.
+- The `~/.bashrc` and `~/.bash_profile` files of the AI user also include this check for interactive sessions.
 
-Add the following block to the end of `/home/agent/.bash_profile` inside the container:
+### Manual restart if needed
+
+If the portal was stopped or needs to be restarted manually:
 
 ```bash
-# Start GTK portal in the background inside the container if not already running
-if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && ! pgrep -u "$USER" -f "/usr/lib/xdg-desktop-portal-[g]tk" >/dev/null; then
-    /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
-fi
+# From the host session (recommended):
+ai --bg /usr/lib/xdg-desktop-portal-gtk -r
+
+# Or from inside the container:
+nohup /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+```
+
+You can verify that the service is listening on the D-Bus bus with:
+
+```bash
+dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.ListNames | grep "impl.portal.desktop.gtk"
 ```
 
 ## When to stop debugging and switch to a VM

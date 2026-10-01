@@ -282,6 +282,28 @@ setup_ensure_agent_user() {
         run_sudo chown "$AGENT_USER:$AGENT_USER" "$profile_file"
       fi
     done
+
+    # Démarrage automatique du portail GTK pour les applications Wayland (sélecteurs de fichiers)
+    local portal_tmp
+    portal_tmp="$(_make_temp)"
+    cat > "$portal_tmp" <<'EOF_PORTAL'
+
+# Démarrage automatique du portail GTK pour les applications Wayland (sélecteurs de fichiers)
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ] && ! pgrep -u "$USER" -f "/usr/lib/xdg-desktop-portal-[g]tk" >/dev/null 2>&1; then
+  /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+fi
+EOF_PORTAL
+
+    for profile_file in "$agent_home/.bashrc" "$agent_home/.bash_profile"; do
+      if [[ -f "$profile_file" ]]; then
+        if ! grep -q "xdg-desktop-portal-gtk" "$profile_file"; then
+          run_sudo sh -c "cat '$portal_tmp' >> '$profile_file'"
+        fi
+      else
+        run_sudo install -m 0644 -o "$AGENT_USER" -g "$AGENT_USER" "$portal_tmp" "$profile_file"
+      fi
+    done
+    rm -f "$portal_tmp"
   fi
 
   # Configuration de Git côté agent pour partager l'écriture sur les dépôts
@@ -478,21 +500,61 @@ if [[ -n "$WAYLAND_SOCKET" ]]; then
   sudo setfacl -m "u:$AGENT_USER:x,m::x" "$XDG_RUNTIME_DIR" 2>/dev/null || true
   sudo setfacl -m "u:$AGENT_USER:rw,m::rwx" "$WAYLAND_SOCKET" 2>/dev/null || true
 
-  exec sudo -H -u "$AGENT_USER" env \
-    XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-    WAYLAND_DISPLAY="$WAYLAND_ALIAS" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
-    XDG_SESSION_TYPE=wayland \
-    ELECTRON_OZONE_PLATFORM_HINT=wayland \
-    MOZ_ENABLE_WAYLAND=1 \
-    GDK_BACKEND=wayland \
-    QT_QPA_PLATFORM=wayland \
-    DISPLAY= \
-    HOME="/home/$AGENT_USER" \
-    USER="$AGENT_USER" \
-    LOGNAME="$AGENT_USER" \
-    SHELL=/bin/bash \
-    distrobox enter "$BOX_NAME" "$@"
+  # Séparer les options de distrobox et la commande éventuelle (après --)
+  DBX_OPTS=()
+  CMD_ARGS=()
+  has_cmd=0
+
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--" ]]; then
+      has_cmd=1
+      shift
+      CMD_ARGS=("$@")
+      break
+    else
+      DBX_OPTS+=("$1")
+      shift
+    fi
+  done
+
+  if [[ "$has_cmd" -eq 1 ]]; then
+    exec sudo -H -u "$AGENT_USER" env \
+      XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
+      WAYLAND_DISPLAY="$WAYLAND_ALIAS" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
+      XDG_SESSION_TYPE=wayland \
+      ELECTRON_OZONE_PLATFORM_HINT=wayland \
+      MOZ_ENABLE_WAYLAND=1 \
+      GDK_BACKEND=wayland \
+      QT_QPA_PLATFORM=wayland \
+      DISPLAY= \
+      HOME="/home/$AGENT_USER" \
+      USER="$AGENT_USER" \
+      LOGNAME="$AGENT_USER" \
+      SHELL=/bin/bash \
+      distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
+        if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ] && ! pgrep -u "$USER" -f "/usr/lib/xdg-desktop-portal-[g]tk" >/dev/null 2>&1; then
+          /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+        fi
+        exec "$@"
+      ' bash "${CMD_ARGS[@]}"
+  else
+    exec sudo -H -u "$AGENT_USER" env \
+      XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
+      WAYLAND_DISPLAY="$WAYLAND_ALIAS" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
+      XDG_SESSION_TYPE=wayland \
+      ELECTRON_OZONE_PLATFORM_HINT=wayland \
+      MOZ_ENABLE_WAYLAND=1 \
+      GDK_BACKEND=wayland \
+      QT_QPA_PLATFORM=wayland \
+      DISPLAY= \
+      HOME="/home/$AGENT_USER" \
+      USER="$AGENT_USER" \
+      LOGNAME="$AGENT_USER" \
+      SHELL=/bin/bash \
+      distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}"
+  fi
 else
   exec sudo -H -u "$AGENT_USER" env \
     XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
@@ -754,8 +816,11 @@ elif [ "$1" = "--bg" ]; then
     echo "Erreur : aucune commande spécifiée après --bg" >&2
     exit 1
   fi
-  agent-ia-enter --no-workdir -- "$@" >/dev/null 2>&1 &
-  disown
+  if command -v setsid >/dev/null 2>&1; then
+    setsid -f agent-ia-enter --no-workdir -- "$@" </dev/null >/dev/null 2>&1
+  else
+    nohup agent-ia-enter --no-workdir -- "$@" </dev/null >/dev/null 2>&1 &
+  fi
 else
   exec agent-ia-enter --no-workdir -- "$@"
 fi

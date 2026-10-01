@@ -86,6 +86,12 @@ else
   FAILED=$((FAILED + 1))
 fi
 
+echo "=== 5. Test du détachement en arrière-plan (ai --bg) et du portail GTK ==="
+assert_success "ai --bg utilise setsid pour détacher la session" grep -q "setsid -f agent-ia-enter" "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
+assert_success "ai --bg redirige l'entrée standard depuis /dev/null" grep -q '</dev/null >/dev/null 2>&1' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
+assert_success "agent-ia-enter inclut la gestion automatique du portail GTK" grep -q 'xdg-desktop-portal-gtk' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
+assert_success "setup_ensure_agent_user configure le portail GTK dans le profil" grep -q 'Démarrage automatique du portail GTK' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
+
 if [[ $FAILED -eq 0 ]]; then
   echo "======================================="
   echo "🎉 Tous les tests unitaires ont réussi !"
