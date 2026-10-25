@@ -289,8 +289,10 @@ setup_ensure_agent_user() {
     cat > "$portal_tmp" <<'EOF_PORTAL'
 
 # Démarrage automatique du portail GTK pour les applications Wayland (sélecteurs de fichiers)
-if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ] && ! pgrep -u "$USER" -f "/usr/lib/xdg-desktop-portal-[g]tk" >/dev/null 2>&1; then
-  /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ]; then
+  if ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.impl.portal.desktop.gtk" >/dev/null 2>&1; then
+    /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+  fi
 fi
 EOF_PORTAL
 
@@ -533,8 +535,10 @@ if [[ -n "$WAYLAND_SOCKET" ]]; then
       LOGNAME="$AGENT_USER" \
       SHELL=/bin/bash \
       distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
-        if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ] && ! pgrep -u "$USER" -f "/usr/lib/xdg-desktop-portal-[g]tk" >/dev/null 2>&1; then
-          /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+        if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ]; then
+          if ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.impl.portal.desktop.gtk" >/dev/null 2>&1; then
+            /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+          fi
         fi
         exec "$@"
       ' bash "${CMD_ARGS[@]}"
