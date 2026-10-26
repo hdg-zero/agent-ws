@@ -404,15 +404,18 @@ setup_create_distrobox() {
     fi
   fi
 
+  local init_hooks="echo 'umask 0002' > /etc/profile.d/00-agent-umask.sh"
   if [[ "${WAYLAND_AVAILABLE:-0}" -eq 1 && -n "${WAYLAND_SOCKET:-}" ]]; then
     run_as_agent distrobox create --yes --name "$BOX_NAME" \
       --image "$BOX_IMAGE" \
       --volume "$SHARED_DIR:/Projets:rw" \
-      --volume "$WAYLAND_SOCKET:$AGENT_RUNTIME/$WAYLAND_ALIAS"
+      --volume "$WAYLAND_SOCKET:$AGENT_RUNTIME/$WAYLAND_ALIAS" \
+      --init-hooks "$init_hooks"
   else
     run_as_agent distrobox create --yes --name "$BOX_NAME" \
       --image "$BOX_IMAGE" \
-      --volume "$SHARED_DIR:/Projets:rw"
+      --volume "$SHARED_DIR:/Projets:rw" \
+      --init-hooks "$init_hooks"
   fi
 }
 
@@ -535,6 +538,7 @@ if [[ -n "$WAYLAND_SOCKET" ]]; then
       LOGNAME="$AGENT_USER" \
       SHELL=/bin/bash \
       distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
+        umask 0002
         if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ]; then
           if ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.impl.portal.desktop.gtk" >/dev/null 2>&1; then
             /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
@@ -560,14 +564,45 @@ if [[ -n "$WAYLAND_SOCKET" ]]; then
       distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}"
   fi
 else
-  exec sudo -H -u "$AGENT_USER" env \
-    XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
-    HOME="/home/$AGENT_USER" \
-    USER="$AGENT_USER" \
-    LOGNAME="$AGENT_USER" \
-    SHELL=/bin/bash \
-    distrobox enter "$BOX_NAME" "$@"
+  # Séparer les options de distrobox et la commande éventuelle (après --)
+  DBX_OPTS=()
+  CMD_ARGS=()
+  has_cmd=0
+
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--" ]]; then
+      has_cmd=1
+      shift
+      CMD_ARGS=("$@")
+      break
+    else
+      DBX_OPTS+=("$1")
+      shift
+    fi
+  done
+
+  if [[ "$has_cmd" -eq 1 ]]; then
+    exec sudo -H -u "$AGENT_USER" env \
+      XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
+      HOME="/home/$AGENT_USER" \
+      USER="$AGENT_USER" \
+      LOGNAME="$AGENT_USER" \
+      SHELL=/bin/bash \
+      distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
+        umask 0002
+        exec "$@"
+      ' bash "${CMD_ARGS[@]}"
+  else
+    exec sudo -H -u "$AGENT_USER" env \
+      XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
+      HOME="/home/$AGENT_USER" \
+      USER="$AGENT_USER" \
+      LOGNAME="$AGENT_USER" \
+      SHELL=/bin/bash \
+      distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}"
+  fi
 fi
 EOF_LAUNCHER
   run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-ia-enter
