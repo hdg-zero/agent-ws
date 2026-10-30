@@ -256,7 +256,7 @@ setup_install_host_packages() {
     err "pacman introuvable. Ce script est prévu pour Arch Linux."
     exit 1
   fi
-  run_sudo pacman -S --needed podman distrobox acl fuse-overlayfs slirp4netns passt
+  run_sudo pacman -S --needed podman distrobox acl fuse-overlayfs slirp4netns passt python
 }
 
 setup_ensure_agent_user() {
@@ -308,9 +308,12 @@ EOF_PORTAL
     rm -f "$portal_tmp"
   fi
 
-  # Configuration de Git côté agent pour partager l'écriture sur les dépôts
+  # Configuration de Git côté utilisateur hôte et agent pour partager l'écriture sur les dépôts
   if command_exists git; then
     run_as_agent git config --global core.sharedRepository group 2>/dev/null || true
+    if [[ -n "${MAIN_USER:-}" ]]; then
+      run_sudo -u "$MAIN_USER" git config --global core.sharedRepository group 2>/dev/null || true
+    fi
   fi
 }
 
@@ -324,12 +327,13 @@ setup_setup_shared_dir() {
   run_sudo usermod -aG "$SHARED_GROUP" "$MAIN_USER"
   run_sudo usermod -aG "$SHARED_GROUP" "$AGENT_USER"
   run_sudo mkdir -p "$SHARED_DIR"
-  run_sudo chown -R root:"$SHARED_GROUP" "$SHARED_DIR"
+  run_sudo chown root:"$SHARED_GROUP" "$SHARED_DIR"
+  run_sudo chgrp -R "$SHARED_GROUP" "$SHARED_DIR" 2>/dev/null || true
   run_sudo chmod 2770 "$SHARED_DIR"
   run_sudo find "$SHARED_DIR" -type d -exec chmod 2770 {} + 2>/dev/null || true
   run_sudo chmod -R g+rwX "$SHARED_DIR" 2>/dev/null || true
-  run_sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
-  run_sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
+  run_sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
+  run_sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
 }
 
 setup_protect_main_home() {
@@ -888,12 +892,13 @@ if [[ ! -d "$SHARED_DIR" ]]; then
 fi
 
 echo "Correction des permissions sur '$SHARED_DIR' pour le groupe '$SHARED_GROUP'..."
-sudo chown -R root:"$SHARED_GROUP" "$SHARED_DIR"
+sudo chown root:"$SHARED_GROUP" "$SHARED_DIR" 2>/dev/null || true
+sudo chgrp -R "$SHARED_GROUP" "$SHARED_DIR" 2>/dev/null || true
 sudo chmod 2770 "$SHARED_DIR"
 sudo find "$SHARED_DIR" -type d -exec chmod 2770 {} + 2>/dev/null || true
 sudo chmod -R g+rwX "$SHARED_DIR" 2>/dev/null || true
-sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
-sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
+sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
+sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
 echo "✓ Permissions d'écriture du groupe '$SHARED_GROUP' restaurées avec succès sur '$SHARED_DIR'."
 EOF_FIXPERMS
   run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-fix-perms
