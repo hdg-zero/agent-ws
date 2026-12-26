@@ -344,13 +344,24 @@ setup_ensure_agent_user() {
 
   setup_configure_agent_profiles
 
-  # Configuration de Git côté utilisateur hôte et agent pour partager l'écriture sur les dépôts
-  if command_exists git; then
-    run_as_agent git config --global core.sharedRepository group 2>/dev/null || true
-    if [[ -n "${MAIN_USER:-}" ]]; then
-      run_sudo -u "$MAIN_USER" git config --global core.sharedRepository group 2>/dev/null || true
-    fi
-  fi
+  setup_configure_git_sharing
+}
+
+# Dépôts partagés : écriture de groupe dans .git. Le réglage est global pour l'agent, dont tout le
+# travail est partagé, mais limité au dossier partagé pour l'utilisateur principal.
+setup_configure_git_sharing() {
+  local tmp
+  command_exists git || return 0
+  run_as_agent git config --global core.sharedRepository group \
+    || warn "core.sharedRepository n'a pas pu être configuré pour $AGENT_USER."
+
+  tmp="$(_make_temp)"
+  printf "[core]\n\tsharedRepository = group\n" > "$tmp"
+  run_sudo install -D -m 0644 "$tmp" "$AGENT_WS_LIB_DIR/git-shared.conf"
+  rm -f "$tmp"
+  run_sudo -H -u "$MAIN_USER" git config --global \
+    "includeIf.gitdir:${SHARED_DIR%/}/.path" "$AGENT_WS_LIB_DIR/git-shared.conf" \
+    || warn "Le partage Git n'a pas pu être configuré pour $MAIN_USER."
 }
 
 setup_setup_shared_dir() {
@@ -1080,6 +1091,11 @@ uninstall_remove_distrobox() {
 }
 
 uninstall_remove_launchers() {
+  run_sudo rm -rf -- "$AGENT_WS_LIB_DIR"
+  if command_exists git && [[ -n "${MAIN_USER:-}" ]]; then
+    run_sudo -H -u "$MAIN_USER" git config --global \
+      --remove-section "includeIf.gitdir:${SHARED_DIR%/}/" 2>/dev/null || true
+  fi
   run_sudo rm -f /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-stop /usr/local/bin/agent-fix-perms
 }
 
