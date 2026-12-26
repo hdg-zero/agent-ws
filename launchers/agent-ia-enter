@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Entre dans le Distrobox en tant qu'utilisateur IA, ou y exécute une commande.
+# Usage : agent-ia-enter [options de distrobox enter] [-- commande arguments...]
+set -Eeuo pipefail
+
+# shellcheck source=../lib/common.sh
+source /usr/local/lib/agent-ws/common.sh
+
+print_banner
+load_config
+ensure_agent_runtime
+leave_private_directory
+prepare_wayland box
+build_agent_env
+umask 0002
+
+DBX_OPTS=()
+while [[ $# -gt 0 && "$1" != "--" ]]; do
+  DBX_OPTS+=("$1")
+  shift
+done
+
+# ai --bg : le détachement a lieu après sudo, sous l'identité de l'agent. SIGHUP est ignoré car sudo
+# ferme son pseudo-terminal dès que setsid rend la main. La sortie va au journal s'il est disponible.
+DETACH=()
+if [[ "${AGENT_WS_DETACH:-0}" -eq 1 ]]; then
+  # shellcheck disable=SC2016
+  DETACH=(bash -c '
+    trap "" HUP
+    if [ -S /run/systemd/journal/stdout ] && command -v systemd-cat >/dev/null 2>&1; then
+      exec setsid -f systemd-cat -t agent-ws-bg "$@" </dev/null >/dev/null 2>&1
+    fi
+    exec setsid -f "$@" </dev/null >/dev/null 2>&1
+  ' agent-ws-bg)
+fi
+
+LAUNCH=(sudo -H -u "$AGENT_USER" env "${AGENT_ENV[@]}" "${DETACH[@]}"
+  distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}")
+if [[ $# -gt 1 ]]; then
+  shift
+  # shellcheck disable=SC2016
+  LAUNCH+=(-- bash -c "umask 0002
+$(< "$AGENT_WS_LIB/start-portal.sh")"'
+exec "$@"' bash "$@")
+fi
+exec "${LAUNCH[@]}"

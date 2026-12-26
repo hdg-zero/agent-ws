@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Exécute une commande de l'hôte en tant qu'utilisateur IA.
+# Usage : agent-run <commande> [arguments...]
+set -Eeuo pipefail
+
+if [[ $# -eq 0 ]]; then
+  echo "Usage : agent-run <commande> [arguments...]" >&2
+  exit 1
+fi
+
+# shellcheck source=../lib/common.sh
+source /usr/local/lib/agent-ws/common.sh
+
+print_banner
+load_config
+ensure_agent_runtime
+leave_private_directory
+prepare_wayland host
+build_agent_env
+umask 0002
+
+# shellcheck disable=SC2016
+exec sudo -H -u "$AGENT_USER" env "${AGENT_ENV[@]}" bash -lc 'umask 0002; exec "$@"' bash "$@"

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Ouvre un terminal graphique de l'hôte en tant qu'utilisateur IA.
+# Usage : agent-shell [arguments du terminal...]
+set -Eeuo pipefail
+
+# shellcheck source=../lib/common.sh
+source /usr/local/lib/agent-ws/common.sh
+
+print_banner
+load_config
+
+TERM_CMD=""
+for candidate in "${PREFERRED_TERMINAL:-}" foot alacritty kitty gnome-terminal konsole xfce4-terminal; do
+  if [[ -n "$candidate" ]] && command -v "$candidate" >/dev/null 2>&1; then
+    TERM_CMD="$candidate"
+    break
+  fi
+done
+[[ -n "$TERM_CMD" ]] || die "aucun terminal graphique compatible (foot, alacritty, kitty, gnome-terminal, konsole, xfce4-terminal)."
+case "$TERM_CMD" in
+  kitty) DIR_OPTION="--directory" ;;
+  konsole) DIR_OPTION="--workdir" ;;
+  *) DIR_OPTION="--working-directory" ;;
+esac
+
+ensure_agent_runtime
+leave_private_directory
+prepare_wayland host
+[[ -n "$AGENT_DISPLAY" ]] || die "agent-shell nécessite une session Wayland active."
+build_agent_env
+umask 0002
+
+exec sudo -H -u "$AGENT_USER" env "${AGENT_ENV[@]}" "$TERM_CMD" "$DIR_OPTION" "$AGENT_HOME" "$@"
