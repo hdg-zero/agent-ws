@@ -537,6 +537,20 @@ fi
 
 umask 0002
 
+# ai --bg : le détachement a lieu après sudo, sous l'identité de l'agent. SIGHUP est ignoré car sudo
+# ferme son pseudo-terminal dès que setsid rend la main. La sortie va au journal s'il est disponible.
+DETACH=()
+if [[ "${AGENT_WS_DETACH:-0}" -eq 1 ]]; then
+  # shellcheck disable=SC2016
+  DETACH=(bash -c '
+    trap "" HUP
+    if [ -S /run/systemd/journal/stdout ] && command -v systemd-cat >/dev/null 2>&1; then
+      exec setsid -f systemd-cat -t agent-ws-bg "$@" </dev/null >/dev/null 2>&1
+    fi
+    exec setsid -f "$@" </dev/null >/dev/null 2>&1
+  ' agent-ws-bg)
+fi
+
 if [[ -n "$WAYLAND_SOCKET" ]]; then
   sudo setfacl -m "u:$AGENT_USER:x,m::x" "$XDG_RUNTIME_DIR" 2>/dev/null || true
   sudo setfacl -m "u:$AGENT_USER:rw,m::rwx" "$WAYLAND_SOCKET" 2>/dev/null || true
@@ -573,7 +587,7 @@ if [[ -n "$WAYLAND_SOCKET" ]]; then
       USER="$AGENT_USER" \
       LOGNAME="$AGENT_USER" \
       SHELL=/bin/bash \
-      distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
+      "${DETACH[@]}" distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
         umask 0002
         if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ]; then
           if ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.impl.portal.desktop.gtk" >/dev/null 2>&1; then
@@ -625,7 +639,7 @@ else
       USER="$AGENT_USER" \
       LOGNAME="$AGENT_USER" \
       SHELL=/bin/bash \
-      distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
+      "${DETACH[@]}" distrobox enter "$BOX_NAME" "${DBX_OPTS[@]}" -- bash -c '
         umask 0002
         exec "$@"
       ' bash "${CMD_ARGS[@]}"
@@ -891,11 +905,8 @@ elif [ "$1" = "--bg" ]; then
     echo "Erreur : aucune commande spécifiée après --bg" >&2
     exit 1
   fi
-  if command -v setsid >/dev/null 2>&1; then
-    setsid -f agent-ia-enter --no-workdir -- "$@" </dev/null >/dev/null 2>&1
-  else
-    nohup agent-ia-enter --no-workdir -- "$@" </dev/null >/dev/null 2>&1 &
-  fi
+  # agent-ia-enter reste au premier plan le temps que sudo demande le mot de passe, puis détache
+  AGENT_WS_DETACH=1 exec agent-ia-enter --no-workdir -- "$@"
 else
   exec agent-ia-enter --no-workdir -- "$@"
 fi
