@@ -38,19 +38,23 @@ assert_fail "Chemin avec traversée .." validate_path "Test" "/var/../etc"
 assert_fail "Chemin avec traversée .. imbriquée" validate_path "Test" "/home/agent/../../etc"
 assert_fail "Chemin avec caractères spéciaux" validate_path "Test" "/srv/ia-projets;rm -rf /"
 
-echo "=== 2. Test de sécurité sur la suppression (validate_shared_dir_for_deletion) ==="
+echo "=== 2. Test des dossiers partagés refusés (validate_shared_dir) ==="
 export MAIN_USER="mainuser"
 export AGENT_USER="agent"
 
-assert_fail "Suppression de la racine /" validate_shared_dir_for_deletion "/"
-assert_fail "Suppression de /etc" validate_shared_dir_for_deletion "/etc"
-assert_fail "Suppression de /home" validate_shared_dir_for_deletion "/home"
-assert_fail "Suppression de /home/mainuser" validate_shared_dir_for_deletion "/home/mainuser"
-assert_fail "Suppression de /home/agent" validate_shared_dir_for_deletion "/home/agent"
-assert_fail "Bypass traversal vers /etc via /var/../etc" validate_shared_dir_for_deletion "/var/../etc"
-assert_fail "Bypass traversal vers / via /home/../" validate_shared_dir_for_deletion "/home/../"
-assert_success "Dossier projet légitime /srv/ia-projets" validate_shared_dir_for_deletion "/srv/ia-projets"
-assert_success "Dossier temporaire légitime /srv/test-projects" validate_shared_dir_for_deletion "/srv/test-projects"
+assert_fail "Refus de la racine /" validate_shared_dir "/"
+assert_fail "Refus de /etc" validate_shared_dir "/etc"
+assert_fail "Refus de /home" validate_shared_dir "/home"
+assert_fail "Refus de /home/mainuser" validate_shared_dir "/home/mainuser"
+assert_fail "Refus de /home/agent" validate_shared_dir "/home/agent"
+assert_fail "Bypass traversal vers /etc via /var/../etc" validate_shared_dir "/var/../etc"
+assert_fail "Bypass traversal vers / via /home/../" validate_shared_dir "/home/../"
+for dir in /srv /opt /mnt /tmp // /usr/local /var/lib /etc/ssh /boot/loader /run/user /home/mainuser/Documents; do
+  assert_fail "Refus de $dir" validate_shared_dir "$dir"
+done
+assert_success "Sous-dossier dédié de /opt" validate_shared_dir "/opt/ia-projets"
+assert_success "Dossier projet légitime /srv/ia-projets" validate_shared_dir "/srv/ia-projets"
+assert_success "Dossier temporaire légitime /srv/test-projects" validate_shared_dir "/srv/test-projects"
 
 echo "=== 3. Test POSIX ACL & Umask 0002 ==="
 TEST_DIR="$(mktemp -d)"
@@ -86,9 +90,7 @@ else
   FAILED=$((FAILED + 1))
 fi
 
-echo "=== 5. Test du détachement en arrière-plan (ai --bg), portail GTK et umask 0002 ==="
-assert_success "ai --bg utilise setsid pour détacher la session" grep -q "setsid -f agent-ia-enter" "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
-assert_success "ai --bg redirige l'entrée standard depuis /dev/null" grep -q '</dev/null >/dev/null 2>&1' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
+echo "=== 5. Test du portail GTK et umask 0002 ==="
 assert_success "agent-ia-enter inclut la gestion automatique du portail GTK" grep -q 'xdg-desktop-portal-gtk' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
 assert_success "setup_ensure_agent_user configure le portail GTK dans le profil" grep -q 'Démarrage automatique du portail GTK' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
 assert_success "agent-ia-enter applique umask 0002 lors de l'exécution" grep -q "umask 0002" "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"

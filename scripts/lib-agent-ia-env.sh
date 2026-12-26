@@ -244,36 +244,52 @@ Terminal préféré     : $PREFERRED_TERMINAL
 EOF_SUM
 }
 
-# Valide qu'un dossier partagé n'est pas un répertoire système critique ou utilisateur avant suppression.
-validate_shared_dir_for_deletion() {
-  local value="$1"
+# Refuse un dossier partagé dont la modification ou la suppression récursive toucherait le système
+# ou un home. Utilisé à l'installation comme à la désinstallation.
+validate_shared_dir() {
+  local value="$1" canon path home
   validate_path "Dossier partagé" "$value"
+  canon="$(realpath -m -- "$value")"
 
-  local canon
-  canon="$(realpath -m "$value" 2>/dev/null || printf "%s" "$value")"
-  local blacklisted=( "/" "/home" "/usr" "/var" "/etc" "/bin" "/lib" "/boot" "/root" "/sys" "/proc" "/dev" "/run" )
-
-  if [[ -n "${MAIN_USER:-}" ]]; then
-    local main_home
-    main_home="$(getent passwd "$MAIN_USER" 2>/dev/null | cut -d: -f6)"
-    [[ -z "$main_home" ]] && main_home="/home/$MAIN_USER"
-    blacklisted+=( "$main_home" "/home/$MAIN_USER" )
-  fi
-  if [[ -n "${AGENT_USER:-}" ]]; then
-    local agent_home
-    agent_home="$(getent passwd "$AGENT_USER" 2>/dev/null | cut -d: -f6)"
-    [[ -z "$agent_home" ]] && agent_home="/home/$AGENT_USER"
-    blacklisted+=( "$agent_home" "/home/$AGENT_USER" )
-  fi
-
-  for path in "${blacklisted[@]}"; do
-    local canon_bl
-    canon_bl="$(realpath -m "$path" 2>/dev/null || printf "%s" "$path")"
-    if [[ "$canon" == "$canon_bl" ]]; then
-      err "Suppression interdite pour le répertoire système critique ou utilisateur : $value"
+  # Dossiers communs : interdits eux-mêmes, mais un sous-dossier dédié est accepté
+  for path in / /home /media /mnt /opt /srv /tmp; do
+    if [[ "$canon" == "$path" ]]; then
+      err "Dossier partagé refusé : '$value' est un dossier commun du système. Choisis un sous-dossier dédié, par exemple /srv/ia-projets."
       exit 1
     fi
   done
+
+  # Dossiers système : interdits avec tout leur contenu
+  for path in /bin /boot /dev /efi /etc /lib /lib64 /proc /root /run /sbin /sys /usr /var; do
+    if [[ "$canon/" == "$path/"* ]]; then
+      err "Dossier partagé refusé : '$value' appartient au système ($path)."
+      exit 1
+    fi
+  done
+
+  # Homes de tous les comptes, y compris ceux des services (/srv/http) : ni dedans, ni au-dessus
+  while IFS= read -r home; do
+    [[ "$home" == /?* ]] || continue
+    home="$(realpath -m -- "$home")"
+    if [[ "$canon/" == "$home/"* || "$home/" == "$canon/"* ]]; then
+      err "Dossier partagé refusé : '$value' recouvre le home d'un compte ($home)."
+      exit 1
+    fi
+  done < <(getent passwd | cut -d: -f6 | sort -u
+    printf "%s\n" "/home/${MAIN_USER:-root}" "/home/${AGENT_USER:-root}")
+}
+
+# Une suppression sans confirmation n'est permise que pour le dossier enregistré à l'installation.
+validate_shared_dir_is_configured() {
+  local value="$1" config_file="${CONFIG_FILE:-/etc/agent-ia-env.conf}" configured=""
+  if [[ -r "$config_file" ]]; then
+    # shellcheck disable=SC1090
+    configured="$(SHARED_DIR=""; source "$config_file" >/dev/null && printf "%s" "$SHARED_DIR")"
+  fi
+  if [[ -z "$configured" || "$(realpath -m -- "$value")" != "$(realpath -m -- "$configured")" ]]; then
+    err "Suppression refusée : '$value' n'est pas le dossier partagé enregistré dans $config_file. Supprime-le à la main si c'est voulu."
+    exit 1
+  fi
 }
 
 # --- FONCTIONS DE CONFIGURATION (SETUP) PARTAGÉES (DRY) ---
@@ -1080,9 +1096,19 @@ uninstall_disable_linger() {
   run_sudo loginctl disable-linger "$AGENT_USER" || true
 }
 
+# Arrête tous les processus de l'agent et attend leur fin : userdel échoue s'il en reste un.
 uninstall_terminate_agent_user() {
-  run_sudo loginctl terminate-user "$AGENT_USER" || true
-  run_sudo pkill -u "$AGENT_USER" || true
+  local signal tries
+  run_sudo loginctl terminate-user "$AGENT_USER" 2>/dev/null || true
+  for signal in TERM KILL; do
+    run_sudo pkill "-$signal" -u "$AGENT_USER" || true
+    for (( tries = 0; tries < 50; tries++ )); do
+      if ! pgrep -u "$AGENT_USER" >/dev/null; then return 0; fi
+      sleep 0.1
+    done
+  done
+  err "Des processus de $AGENT_USER sont toujours actifs."
+  return 1
 }
 
 uninstall_remove_distrobox() {

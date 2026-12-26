@@ -39,7 +39,7 @@ main() {
   SHARED_GROUP="$(ask_value "Nom du groupe partagé" "$SHARED_GROUP")"
   validate_identifier "Nom du groupe partagé" "$SHARED_GROUP"
   SHARED_DIR="$(ask_value "Dossier partagé projets" "$SHARED_DIR")"
-  validate_path "Dossier partagé" "$SHARED_DIR"
+  validate_shared_dir "$SHARED_DIR"
   BOX_NAME="$(ask_value "Nom du Distrobox" "$BOX_NAME")"
   validate_identifier "Nom du Distrobox" "$BOX_NAME"
   BOX_IMAGE="$(ask_value "Image OCI du Distrobox" "$BOX_IMAGE")"

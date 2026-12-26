@@ -33,7 +33,7 @@ main() {
   SHARED_GROUP="$(ask_value "Groupe partagé" "$SHARED_GROUP")"
   validate_identifier "Groupe partagé" "$SHARED_GROUP"
   SHARED_DIR="$(ask_value "Dossier partagé projets" "$SHARED_DIR")"
-  validate_shared_dir_for_deletion "$SHARED_DIR"
+  validate_path "Dossier partagé" "$SHARED_DIR"
   BOX_NAME="$(ask_value "Nom du Distrobox" "$BOX_NAME")"
   validate_identifier "Nom du Distrobox" "$BOX_NAME"
 
@@ -57,31 +57,9 @@ EOF
     fi
   fi
 
-  if ask_yes_no "Supprimer les lanceurs /usr/local/bin/agent-ia-enter, /usr/local/bin/agent-shell, /usr/local/bin/agent-run, /usr/local/bin/ai, /usr/local/bin/agent-fix-perms et /usr/local/bin/agent-stop ?" "y"; then
-    step_remove_launchers
-  fi
-
   if [[ -n "${WAYLAND_SOURCE_SOCKET:-}" || ( -n "${XDG_RUNTIME_DIR:-}" && -n "${WAYLAND_DISPLAY:-}" ) ]]; then
     if ask_yes_no "Retirer les ACL Wayland courantes pour $AGENT_USER si elles existent ?" "y"; then
       step_remove_wayland_acl
-    fi
-  fi
-
-  if [[ -f "$CONFIG_FILE" ]]; then
-    if ask_yes_no "Supprimer $CONFIG_FILE ?" "y"; then
-      step_remove_config
-    fi
-  fi
-
-  if [[ -d "$SHARED_DIR" ]]; then
-    warn "Le dossier partagé peut contenir des projets importants."
-    if ask_yes_no "Supprimer définitivement $SHARED_DIR et tout son contenu ?" "n"; then
-      read -r -p "Pour confirmer, tape exactement le chemin à supprimer : " confirm_path
-      if [[ "$confirm_path" == "$SHARED_DIR" ]]; then
-        step_remove_shared_dir
-      else
-        warn "Chemin non confirmé. Suppression du dossier partagé ignorée."
-      fi
     fi
   fi
 
@@ -106,10 +84,34 @@ EOF
     fi
   fi
 
+  if ask_yes_no "Supprimer les lanceurs /usr/local/bin/agent-ia-enter, /usr/local/bin/agent-shell, /usr/local/bin/agent-run, /usr/local/bin/ai, /usr/local/bin/agent-fix-perms et /usr/local/bin/agent-stop ?" "y"; then
+    step_remove_launchers
+  fi
+
+  if [[ -d "$SHARED_DIR" ]]; then
+    warn "Le dossier partagé peut contenir des projets importants."
+    if ask_yes_no "Supprimer définitivement $SHARED_DIR et tout son contenu ?" "n"; then
+      read -r -p "Pour confirmer, tape exactement le chemin à supprimer : " confirm_path
+      if [[ "$confirm_path" == "$SHARED_DIR" ]]; then
+        validate_shared_dir "$SHARED_DIR"
+        step_remove_shared_dir
+      else
+        warn "Chemin non confirmé. Suppression du dossier partagé ignorée."
+      fi
+    fi
+  fi
+
   if getent group "$SHARED_GROUP" >/dev/null 2>&1; then
     warn "Groupe $SHARED_GROUP, membres actuels : $(getent group "$SHARED_GROUP" | awk -F: '{print $4}')"
     if ask_yes_no "Supprimer le groupe $SHARED_GROUP ?" "n"; then
       step_remove_group
+    fi
+  fi
+
+  # En dernier : après un échec, le script peut être relancé avec les mêmes valeurs
+  if [[ -f "$CONFIG_FILE" ]]; then
+    if ask_yes_no "Supprimer $CONFIG_FILE ?" "y"; then
+      step_remove_config
     fi
   fi
 

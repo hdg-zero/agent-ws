@@ -123,7 +123,7 @@ main() {
   validate_identifier "Nom du Distrobox" "$BOX_NAME"
   validate_identifier "Alias socket Wayland" "$WAYLAND_ALIAS"
   validate_identifier "Terminal graphique préféré" "$PREFERRED_TERMINAL"
-  validate_path "Dossier partagé" "$SHARED_DIR"
+  validate_shared_dir "$SHARED_DIR"
   validate_wayland_session
 
   if ! command_exists "$PREFERRED_TERMINAL"; then
