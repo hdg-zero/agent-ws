@@ -26,6 +26,7 @@ step_create_distrobox_interactive() {
 
 main() {
   require_not_root
+  load_existing_setup_values
   set_default_setup_values
   validate_wayland_session
 

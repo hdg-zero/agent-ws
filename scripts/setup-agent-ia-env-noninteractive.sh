@@ -49,6 +49,7 @@ EOF
 
 # shellcheck disable=SC2034
 parse_args() {
+  load_existing_setup_values
   set_default_setup_values
   while [[ $# -gt 0 ]]; do
     case "$1" in

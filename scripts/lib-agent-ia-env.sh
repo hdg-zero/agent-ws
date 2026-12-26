@@ -124,6 +124,23 @@ set_default_setup_values() {
   CONFIG_FILE="${CONFIG_FILE:-/etc/agent-ia-env.conf}"
 }
 
+# Reprend les valeurs d'une installation existante, à appeler avant set_default_setup_values.
+# Priorité finale : options, puis variables d'environnement, puis configuration, puis défauts.
+# AGENT_UID et AGENT_RUNTIME sont exclus : ils sont recalculés d'après l'utilisateur IA.
+load_existing_setup_values() {
+  local config_file="${CONFIG_FILE:-/etc/agent-ia-env.conf}" key value
+  [[ -r "$config_file" ]] || return 0
+  for key in MAIN_USER AGENT_USER SHARED_GROUP SHARED_DIR BOX_NAME BOX_IMAGE \
+    WAYLAND_ALIAS WAYLAND_SOURCE_SOCKET PREFERRED_TERMINAL; do
+    if [[ -n "${!key:-}" ]]; then continue; fi
+    # Sous-shell : le fichier ne modifie aucune autre variable du script
+    # shellcheck disable=SC1090
+    value="$(source "$config_file" >/dev/null && printf "%s" "${!key:-}")"
+    printf -v "$key" "%s" "$value"
+  done
+  info "Configuration existante reprise depuis $config_file."
+}
+
 load_config_or_defaults() {
   local config_file="${1:-${CONFIG_FILE:-/etc/agent-ia-env.conf}}"
   CONFIG_FILE="$config_file"
@@ -140,6 +157,12 @@ load_config_or_defaults() {
 
 write_config_file() {
   local tmp config_file="${1:-${CONFIG_FILE:-/etc/agent-ia-env.conf}}"
+  local source_socket="${WAYLAND_SOCKET:-}" wayland_available="${WAYLAND_AVAILABLE:-0}"
+  # Mise à jour hors session graphique (SSH, TTY) : garder le socket déjà enregistré
+  if [[ -z "$source_socket" && -n "${WAYLAND_SOURCE_SOCKET:-}" ]]; then
+    source_socket="$WAYLAND_SOURCE_SOCKET"
+    wayland_available=1
+  fi
   tmp="$(_make_temp)"
   cat > "$tmp" <<EOF_CONF
 # Configuration générée par setup-agent-ia-env.sh
@@ -150,8 +173,8 @@ SHARED_DIR="$SHARED_DIR"
 BOX_NAME="$BOX_NAME"
 BOX_IMAGE="$BOX_IMAGE"
 WAYLAND_ALIAS="$WAYLAND_ALIAS"
-WAYLAND_SOURCE_SOCKET="$WAYLAND_SOCKET"
-WAYLAND_AVAILABLE="${WAYLAND_AVAILABLE:-0}"
+WAYLAND_SOURCE_SOCKET="$source_socket"
+WAYLAND_AVAILABLE="$wayland_available"
 AGENT_UID="$AGENT_UID"
 AGENT_RUNTIME="$AGENT_RUNTIME"
 PREFERRED_TERMINAL="${PREFERRED_TERMINAL:-foot}"
