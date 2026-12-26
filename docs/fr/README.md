@@ -8,6 +8,7 @@ Le français est la langue de référence de cette documentation.
 - [Installation](installation.md)
 - [Utilisation quotidienne](utilisation.md)
 - [Mise à jour](mise-a-jour.md)
+- [Sécurité](securite.md)
 - [Dépannage](depannage.md)
 
 ## Objectif
@@ -40,6 +41,8 @@ Cette architecture est adaptée si tu veux :
 - `architecture.md` : modèle mental, flux et hypothèses de sécurité ;
 - `installation.md` : installation via script et résumé manuel ;
 - `utilisation.md` : usage quotidien, commandes utiles et bonnes pratiques ;
+- `mise-a-jour.md` : mise à jour et passage de la version 0.x à la version 2 ;
+- `securite.md` : ce que l'agent peut atteindre et les précautions à prendre ;
 - `depannage.md` : erreurs fréquentes et corrections.
 
 ## Hypothèse principale

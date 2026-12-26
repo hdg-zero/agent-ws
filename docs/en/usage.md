@@ -12,7 +12,7 @@ This launcher:
 
 - reloads configuration from `/etc/agent-ia-env.conf`;
 - automatically detects whether Wayland is available (graphical session) or switches to CLI/headless mode;
-- reapplies required ACLs on the active Wayland socket in a Wayland session;
+- sets up the restricted Wayland socket, unless it already exists;
 - applies umask `0002` to preserve group write permissions on newly created files;
 - enters the Distrobox as the AI user.
 
@@ -30,7 +30,7 @@ The script opens the preferred graphical terminal (configured or automatically d
 agent-run <command> [arguments...]
 ```
 
-`agent-run` launches a command on the host under the identity of `agent` (with umask `0002`). In a Wayland session, it passes the main Wayland socket and forces Wayland backends (`ELECTRON_OZONE_PLATFORM_HINT`, `MOZ_ENABLE_WAYLAND`, `GDK_BACKEND`, `QT_QPA_PLATFORM`). In headless or terminal mode, it runs directly in CLI mode. It uses `/run/user/<uid-agent>` as `XDG_RUNTIME_DIR` so IPC sockets are created on the `agent` side.
+`agent-run` launches a command on the host under the identity of `agent` (with umask `0002`). In a Wayland session, it passes the restricted socket and forces Wayland backends (`ELECTRON_OZONE_PLATFORM_HINT`, `MOZ_ENABLE_WAYLAND`, `GDK_BACKEND`, `QT_QPA_PLATFORM`). In headless or terminal mode, it runs directly in CLI mode. It uses `/run/user/<uid-agent>` as `XDG_RUNTIME_DIR` so IPC sockets are created on the `agent` side.
 
 Example:
 
@@ -54,6 +54,9 @@ ai --bg <command> [arguments...]
 
 # Restore shared group write permissions
 ai --fix-perms
+
+# Show the installed version
+ai --version
 ```
 
 > **Note:** The `--bg` option completely detaches the process from the host terminal via a new session (`setsid`), releasing the prompt immediately and allowing the terminal window to be closed without interrupting the background application. If `sudo` asks for a password, you enter it before the process detaches. The command output is available with `journalctl -t agent-ws-bg`.
@@ -109,22 +112,29 @@ This path maps to the host shared project directory, typically:
 
 ## Best practices
 
-### Work in Git
+### Work inside Git
 
-Before letting an agent modify a project:
+Before letting an agent modify a project, create a checkpoint. Run Git commands inside the container:
 
 ```bash
-git status
-git add -A
-git commit -m "checkpoint before AI session"
+ai git -C /Projets/<project> status
+ai git -C /Projets/<project> add -A
+ai git -C /Projets/<project> commit -m "checkpoint before AI session"
 ```
 
 After the session:
 
 ```bash
-git diff
-git status
+ai git -C /Projets/<project> diff
 ```
+
+The agent can write to `.git/config` and `.git/hooks`. A Git command run from your main account in this repository would execute whatever was placed there. To publish or continue the work from your account, use a clone, which copies neither the configuration nor the hooks:
+
+```bash
+git clone --no-local /srv/ia-projets/<project> ~/src/<project>
+```
+
+See [Security](security.md#shared-projects).
 
 ### Limit secrets
 

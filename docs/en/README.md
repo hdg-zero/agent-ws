@@ -8,6 +8,7 @@ English documentation for the isolated AI environment. The French version remain
 - [Installation](installation.md)
 - [Daily usage](usage.md)
 - [Updating](updating.md)
+- [Security](security.md)
 - [Troubleshooting](troubleshooting.md)
 
 ## Goal
@@ -40,6 +41,8 @@ This architecture is suitable if you want to:
 - `architecture.md`: mental model, flows, and security assumptions;
 - `installation.md`: installation via script and manual summary;
 - `usage.md`: daily usage, helpful commands, and best practices;
+- `updating.md`: updates and moving from version 0.x to version 2;
+- `security.md`: what the agent can reach and the precautions to take;
 - `troubleshooting.md`: common errors and fixes.
 
 ## Core assumption

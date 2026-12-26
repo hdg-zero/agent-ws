@@ -71,28 +71,35 @@ chmod 700 /home/<main-user>
 
 ## Flux graphique Wayland
 
-Les applications graphiques s'exécutent dans le Distrobox, mais s'affichent dans la session Wayland de l'utilisateur principal.
+Les applications graphiques s'exécutent dans le Distrobox, mais s'affichent dans la session Wayland de l'utilisateur principal. Elles passent par un socket restreint, distinct de celui de la session :
 
 ```text
 Application GUI dans le Distrobox
-        │
-        │ WAYLAND_DISPLAY=<alias>
+        │ WAYLAND_DISPLAY=wayland-agent-ws-box
         ▼
-/run/user/<uid-agent>/<alias>
-        │
-        │ bind mount vers le vrai socket
+/run/user/<uid-agent>/wayland-agent-ws-box      (lien symbolique)
         ▼
-/run/user/<uid-main>/wayland-X
-        │
+/run/agent-ws/wayland-X                          (socket restreint, vu sous /run/host dans le conteneur)
         ▼
-Session Wayland / Hyprland du compte principal
+Compositeur, qui sait que ce client est isolé
 ```
 
-L'accès est accordé avec des ACL sur :
+Le lanceur demande ce socket au compositeur avec le protocole [`security-context-v1`](https://wayland.app/protocols/security-context-v1), celui qu'utilise Flatpak. Le compositeur cache alors aux applications de l'agent les fonctions sensibles :
 
-- le répertoire runtime de l'utilisateur principal ;
-- le socket Wayland courant ;
-- le runtime de l'utilisateur IA.
+| Fonction | Socket principal | Socket restreint |
+|---|---|---|
+| Afficher des fenêtres, recevoir clavier et souris quand elles ont le focus | oui | oui |
+| Copier et coller depuis une fenêtre active | oui | oui |
+| Capturer l'écran ou une autre fenêtre | oui | non |
+| Simuler le clavier ou la souris | oui | non |
+| Lire le presse-papiers en arrière-plan | oui | non |
+| Lister ou piloter les fenêtres, les écrans, le verrouillage | oui | non |
+
+Ce tableau correspond à Hyprland 0.57, où 40 interfaces sur 73 restent visibles. Chaque compositeur décide de sa propre liste.
+
+L'agent n'a aucun droit sur `/run/user/<uid-main>` ni sur le socket principal. Le socket restreint disparaît avec le compositeur et le lanceur suivant le recrée : redémarrer la session graphique ne demande pas de recréer le conteneur.
+
+Si le compositeur ne propose pas ce protocole, les commandes s'exécutent sans affichage et un avertissement l'explique. Le mode `direct` donne alors accès au socket principal, sans filtrage. Il faut le demander avec `--wayland-mode direct`.
 
 ## Rôle des composants
 
@@ -153,7 +160,7 @@ Elle protège bien contre :
 
 Elle protège mal contre :
 
-- du code activement malveillant ;
+- du code activement malveillant, notamment par le réseau et les projets partagés (voir [Sécurité](securite.md)) ;
 - une compromission profonde de l'hôte ;
 - un besoin d'isolation forte au niveau système.
 

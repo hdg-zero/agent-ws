@@ -1,73 +1,60 @@
-# Mise à jour d'un environnement existant
-
-Si tu disposes déjà d'une installation fonctionnelle de `agent-ws`, ce guide décrit comment mettre à jour ton environnement pour bénéficier des correctifs récents (gestion automatique de l'umask `0002`, nouveau lanceur `agent-fix-perms`, séparation propre `ai` / `agent-run`, support headless et durcissement de sécurité).
-
----
-
-## Méthode 1 : Mise à jour automatique (recommandée)
-
-Le script non interactif fournit une option dédiée `--update` qui met à jour la configuration, les profils et les lanceurs sans toucher à tes données ni recréer le conteneur :
+# Mise à jour
 
 ```bash
 git pull
 ./scripts/setup-agent-ia-env-noninteractive.sh --update
 ```
 
-### Ce que fait cette commande :
-1. **Préserve tes choix existants** : elle recharge les variables depuis `/etc/agent-ia-env.conf` (utilisateurs, groupe, dossier partagé, conteneur, image, alias Wayland, terminal). Une option passée en ligne de commande reste prioritaire.
-2. **Configure l'umask `0002`** : elle ajoute `umask 0002` dans `/home/agent/.bashrc`, `.profile` et `.bash_profile`, sans modifier leur contenu existant et sans écrire en root dans ce home, assurant que tous les nouveaux fichiers créés par l'IA ou ses outils restent modifiables par ton utilisateur principal.
-3. **Configure Git pour le groupe** : elle définit `git config --global core.sharedRepository group` pour l'utilisateur `agent`. Pour ton utilisateur principal, le réglage est limité aux dépôts du dossier partagé (`includeIf`). Si une version précédente l'avait activé pour tous tes dépôts, retire-le avec `git config --global --unset core.sharedRepository`.
-4. **Installe et actualise les lanceurs** : elle met à jour `/usr/local/bin/` avec les versions sécurisées (`agent-ia-enter`, `agent-shell`, `agent-run`, `ai`, `agent-stop`) et installe le nouveau lanceur `agent-fix-perms`.
+Tes données et le conteneur ne sont pas touchés. `ai --version` affiche la version installée, et le [journal des modifications](../../CHANGELOG.md) détaille chaque version.
 
-Une fois la mise à jour terminée, applique les permissions réparées sur tes projets existants :
+> Lance ces commandes depuis un clone placé hors du dossier partagé. L'agent peut modifier tout ce qui se trouve dans `/srv/ia-projets`, donc aussi un script que tu exécuterais ensuite avec `sudo`.
+
+## Ce que fait `--update`
+
+1. **Conserve tes choix.** Les valeurs de `/etc/agent-ia-env.conf` sont reprises. Une option passée en ligne de commande reste prioritaire.
+2. **Complète les profils de l'agent.** `umask 0002` est ajouté à `.bashrc`, `.profile` et `.bash_profile` s'il en est absent, sans modifier leur contenu et sans écrire en root dans ce home.
+3. **Configure Git pour le groupe.** `core.sharedRepository` vaut `group` pour l'agent. Pour ton compte, le réglage est limité aux dépôts du dossier partagé (`includeIf`).
+4. **Installe les lanceurs** dans `/usr/local/bin` et leurs fichiers communs dans `/usr/local/lib/agent-ws`.
+
+Pour n'actualiser que les lanceurs, remplace `--update` par `--launchers-only`.
+
+## Passer de la version 0.x à la version 2
+
+La mise à jour suffit. Le changement principal concerne l'affichage : les applications de l'agent passent par un [socket Wayland restreint](architecture.md#flux-graphique-wayland), qui ne permet plus de capturer l'écran ni de simuler le clavier. L'agent perd aussi l'accès à `/run/user/<uid-main>`, qui lui ouvrait le socket PipeWire de ta session, donc le son et le micro.
+
+Vérifie ensuite ces points :
+
+| Ce qui change | Que faire |
+|---|---|
+| Un outil de l'agent capture l'écran, simule le clavier ou lit le presse-papiers en arrière-plan | Il ne fonctionne plus, c'est l'effet recherché. `--wayland-mode direct` rétablit l'ancien accès, sans filtrage. |
+| Le compositeur ne propose pas `security-context-v1` | Les commandes s'exécutent sans affichage, avec un avertissement. Utilise `--wayland-mode direct`. |
+| Tes scripts emploient `--wayland-alias` ou `--skip-wayland-acl` | Ces options sont ignorées. Retire-les. |
+| Tes scripts appellent `scripts/fix-shared-perms.py` ou les fonctions `step_*` | Utilise `agent-fix-perms` et les fonctions `setup_*`. |
+| `core.sharedRepository` avait été activé pour tous tes dépôts | Retire-le avec `git config --global --unset core.sharedRepository`. |
+
+### Conteneur créé avant la version 2
+
+Il continue de fonctionner. Il garde cependant un montage du socket principal, que l'agent ne peut plus utiliser. Podman doit encore pouvoir l'atteindre au démarrage : les lanceurs donnent alors à l'agent le droit de traverser `/run/user/<uid-main>`, et le retirent dès que le conteneur a démarré.
+
+Pour retirer ce montage en gardant les paquets installés, clone le conteneur. L'opération demande un espace disque équivalent à celui du conteneur :
 
 ```bash
-agent-fix-perms
+agent-stop --box-only
+agent-run distrobox create --yes --clone agent-ia --name agent-ia-v2 \
+  --volume /srv/ia-projets:/Projets:rw \
+  --init-hooks "echo 'umask 0002' > /etc/profile.d/00-agent-umask.sh"
+./scripts/setup-agent-ia-env-noninteractive.sh --update --box-name agent-ia-v2
+ai
 ```
 
-> **v0.2.0 et versions suivantes sans ce correctif :** `--update` et `--launchers-only` réécrivaient la configuration avec les valeurs par défaut et pouvaient écraser les profils de l'utilisateur IA. Vérifie `/etc/agent-ia-env.conf`, ainsi que `.bashrc`, `.profile` et `.bash_profile` dans `/home/agent`. Les modèles d'origine sont dans `/etc/skel`.
+Quand le nouveau conteneur te convient, supprime l'ancien :
 
----
-
-## Méthode 2 : Mise à jour manuelle pas à pas
-
-Si tu préfères appliquer les modifications manuellement sans script :
-
-### 1. Activer l'umask 0002 pour l'utilisateur IA
 ```bash
-sudo -u agent bash -c 'echo "umask 0002" >> ~/.bashrc'
-sudo -u agent bash -c 'echo "umask 0002" >> ~/.profile'
-sudo -u agent git config --global core.sharedRepository group
+agent-run distrobox rm agent-ia
 ```
 
-### 2. Réparer les permissions des fichiers existants
-Pour corriger les fichiers déjà créés qui ont un masque d'ACL restrictif (`#effective:r--`) :
-```bash
-sudo chown root:iawork /srv/ia-projets
-sudo chgrp -R iawork /srv/ia-projets
-sudo find /srv/ia-projets -type d -exec chmod 2770 {} +
-sudo setfacl -R -m g:iawork:rwX /srv/ia-projets
-sudo setfacl -R -d -m g:iawork:rwx /srv/ia-projets
-```
+Si tu préfères repartir d'un conteneur vide, utilise `--recreate-box`. Les paquets installés dans l'ancien sont alors perdus.
 
-### 3. Mettre à jour les lanceurs uniquement
-Pour actualiser uniquement les scripts de `/usr/local/bin/` :
-```bash
-./scripts/setup-agent-ia-env-noninteractive.sh --launchers-only
-```
+### Installations mises à jour avec une version 0.2
 
----
-
-## Optionnel : Migrer vers l'alias Wayland `wayland-agent`
-
-Si ton installation précédente a été créée avec l'ancien alias `wayland-hdg` :
-- Ton environnement continue de fonctionner sans aucune intervention car la valeur est lue dans `/etc/agent-ia-env.conf`.
-- Si tu souhaites éliminer cette ancienne référence :
-  1. Édite `/etc/agent-ia-env.conf` et modifie la ligne :
-     ```ini
-     WAYLAND_ALIAS="wayland-agent"
-     ```
-  2. Recrée le conteneur Distrobox pour appliquer le nouveau point de montage de socket :
-     ```bash
-     ./scripts/setup-agent-ia-env-noninteractive.sh --recreate-box
-     ```
+Dans la version 0.2, `--update` et `--launchers-only` réécrivaient la configuration avec les valeurs par défaut et pouvaient écraser les profils de l'agent. Vérifie `/etc/agent-ia-env.conf`, puis `.bashrc`, `.profile` et `.bash_profile` dans `/home/agent`. Les modèles d'origine sont dans `/etc/skel`.

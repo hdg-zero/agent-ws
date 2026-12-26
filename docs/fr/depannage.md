@@ -44,24 +44,38 @@ Mets à jour tes lanceurs vers la version qui restaure automatiquement le runtim
 
 ### Causes probables
 
-- le socket Wayland courant n'est plus celui monté lors de la création du Distrobox ;
-- les ACL sur le runtime ou le socket ne sont plus valides après reconnexion ;
-- le script n'a pas été lancé depuis une vraie session Wayland ;
-- le socket n'existe plus sous le nom attendu.
-
-### Vérifications
-
-```bash
-echo "$XDG_RUNTIME_DIR"
-echo "$WAYLAND_DISPLAY"
-ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-```
+- la commande n'a pas été lancée depuis la session graphique ;
+- le compositeur a redémarré pendant que le conteneur tournait : les applications déjà ouvertes ont perdu leur affichage ;
+- le compositeur ne propose pas `security-context-v1`.
 
 ### Correction
 
-1. relancer `agent-ia-enter` depuis la session graphique active ;
-2. relancer `scripts/setup-agent-ia-env.sh` si le socket hôte a changé ;
-3. recréer le Distrobox si le bind mount pointe vers un ancien socket.
+Relance `ai` ou `agent-ia-enter` depuis la session graphique active : le lanceur recrée le socket restreint. Il n'est pas nécessaire de recréer le conteneur.
+
+Si le problème persiste, vérifie le socket de ta session, puis celui de l'agent :
+
+```bash
+ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+python3 -I /usr/local/lib/agent-ws/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"; echo "code $?"
+```
+
+- Code 0 : le socket restreint répond.
+- Code 1 : le message affiché donne la cause.
+- Code 3 : ton compositeur ne propose pas ce protocole. Voir la section suivante.
+
+## `Attention : affichage graphique désactivé`
+
+Le lanceur n'a pas pu créer le socket restreint, et n'utilise jamais le socket principal à sa place sans ton accord.
+
+Si ton compositeur ne propose pas `security-context-v1`, tu peux accepter un accès sans filtrage. Les applications de l'agent pourront alors capturer l'écran et simuler le clavier :
+
+```bash
+./scripts/setup-agent-ia-env-noninteractive.sh --launchers-only --wayland-mode direct
+```
+
+## La capture d'écran ne fonctionne pas dans une application de l'agent
+
+C'est voulu. Le socket restreint cache aux applications de l'agent la capture d'écran, le clavier virtuel et l'accès au presse-papiers en arrière-plan (voir [Architecture](architecture.md#flux-graphique-wayland)). Fais la capture depuis ta session, puis dépose le fichier dans `/srv/ia-projets`.
 
 ## `Authorization required, but no authorization protocol specified` puis `Error: cannot open display: :1`
 
@@ -127,7 +141,7 @@ Si `getfacl` affiche `group:iawork:rwx #effective:r--`, le masque d'ACL bride l'
 
 ### Correction automatique rapide
 
-Lancez la commande de réparation fournie :
+Lance la commande de réparation fournie :
 
 ```bash
 agent-fix-perms
@@ -147,7 +161,7 @@ ai --fix-perms
    ```
 
 2. **Vérifier l'umask de l'utilisateur IA :**
-   Dans `/home/agent/.bashrc` et `/home/agent/.profile`, vérifiez que la directive suivante est présente :
+   Dans `/home/agent/.bashrc` et `/home/agent/.profile`, vérifie que la directive suivante est présente :
    ```bash
    umask 0002
    ```
@@ -161,9 +175,9 @@ ai --fix-perms
 
 ### Causes probables
 
-- `foot` n'est pas installé dans l'hôte ou dans le flux prévu ;
-- la session n'est pas Wayland ;
-- les ACL sur le socket courant n'ont pas pu être appliquées.
+- aucun terminal pris en charge n'est installé sur l'hôte ;
+- la commande n'a pas été lancée depuis une session Wayland ;
+- le socket restreint n'a pas pu être créé (voir plus haut).
 
 ### Vérification
 
@@ -175,7 +189,7 @@ echo "$WAYLAND_DISPLAY"
 
 ### Correction
 
-Relance l'installation ou adapte le lanceur si tu préfères un autre terminal.
+Installe un terminal pris en charge (`foot`, `alacritty`, `kitty`, `gnome-terminal`, `konsole` ou `xfce4-terminal`). Pour en préférer un, relance l'installation avec `--launchers-only --preferred-terminal NOM`.
 
 ## Le Distrobox existe déjà mais ne fonctionne plus correctement
 
@@ -183,7 +197,6 @@ Relance l'installation ou adapte le lanceur si tu préfères un autre terminal.
 
 Supprime puis recrée le conteneur avec le script d'installation, surtout si :
 
-- le nom du socket Wayland a changé ;
 - les volumes montés ne correspondent plus ;
 - les dépendances du conteneur sont trop dégradées.
 
@@ -196,6 +209,7 @@ sudo loginctl disable-linger agent 2>/dev/null || true
 sudo loginctl terminate-user agent 2>/dev/null || true
 sudo pkill -u agent 2>/dev/null || true
 sudo rm -f /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-fix-perms /usr/local/bin/agent-stop /etc/agent-ia-env.conf
+sudo rm -rf /usr/local/lib/agent-ws /run/agent-ws
 sudo userdel -r agent
 sudo rm -rf /home/agent /run/user/1001
 sudo sed -i '/^agent:/d' /etc/subuid
@@ -227,7 +241,7 @@ Il faut initialiser un trousseau de clés par défaut (`login.keyring`) persista
    ```
 
 2. **Créer manuellement le trousseau de clés par défaut** :
-   Créez le fichier `/home/agent/.local/share/keyrings/login.keyring` avec le contenu suivant pour désactiver le verrouillage :
+   Crée le fichier `/home/agent/.local/share/keyrings/login.keyring` avec le contenu suivant pour désactiver le verrouillage :
    ```ini
    [keyring]
    display-name=login
@@ -259,13 +273,13 @@ Cet avertissement est lié à l'isolement du conteneur, il est sans gravité et 
 
 ### Correction
 
-Tuez tous les processus d'`antigravity` résiduels de l'utilisateur pour libérer le verrou :
+Arrête tous les processus d'`antigravity` résiduels de l'utilisateur pour libérer le verrou :
 
 ```bash
 killall -9 antigravity
 ```
 
-Relancez ensuite l'application normalement.
+Relance ensuite l'application normalement.
 
 ## Erreur d'ouverture de l'explorateur de dossiers/fichiers (Request ended / cannot open display)
 
@@ -293,7 +307,7 @@ ai --bg /usr/lib/xdg-desktop-portal-gtk -r
 nohup /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
 ```
 
-Vous pouvez vérifier que le service écoute sur le bus D-Bus avec :
+Tu peux vérifier que le service écoute sur le bus D-Bus avec :
 
 ```bash
 dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.ListNames | grep "impl.portal.desktop.gtk"

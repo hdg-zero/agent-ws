@@ -44,24 +44,38 @@ Update your launchers to the version that automatically restores the runtime dir
 
 ### Likely causes
 
-- the current Wayland socket is no longer the one mounted when the Distrobox was created;
-- ACLs on the runtime directory or socket were lost after logout/reconnection;
-- the script is not being launched from an actual Wayland session;
-- the socket no longer exists under the expected name.
-
-### Checks
-
-```bash
-echo "$XDG_RUNTIME_DIR"
-echo "$WAYLAND_DISPLAY"
-ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-```
+- the command was not started from the graphical session;
+- the compositor restarted while the container was running: applications that were already open lost their display;
+- the compositor does not offer `security-context-v1`.
 
 ### Fix
 
-1. Run `agent-ia-enter` again from the active graphical session.
-2. Rerun `scripts/setup-agent-ia-env.sh` if the host Wayland socket changed.
-3. Recreate the Distrobox if its bind mount still points to an old socket.
+Run `ai` or `agent-ia-enter` again from the active graphical session: the launcher recreates the restricted socket. The container does not need to be recreated.
+
+If the problem persists, check your session's socket, then the agent's:
+
+```bash
+ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+python3 -I /usr/local/lib/agent-ws/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"; echo "code $?"
+```
+
+- Code 0: the restricted socket responds.
+- Code 1: the displayed message gives the cause.
+- Code 3: your compositor does not offer this protocol. See the next section.
+
+## `Attention : affichage graphique désactivé` (display disabled)
+
+The launcher could not create the restricted socket, and never uses the main socket instead without your consent.
+
+If your compositor does not offer `security-context-v1`, you can accept unfiltered access. The agent's applications will then be able to capture the screen and simulate the keyboard:
+
+```bash
+./scripts/setup-agent-ia-env-noninteractive.sh --launchers-only --wayland-mode direct
+```
+
+## Screen capture does not work in an agent application
+
+This is intended. The restricted socket hides screen capture, virtual keyboards, and background clipboard access from the agent's applications (see [Architecture](architecture.md#wayland-gui-flow)). Take the capture from your session, then drop the file in `/srv/ia-projets`.
 
 ## `Authorization required, but no authorization protocol specified` then `Error: cannot open display: :1`
 
@@ -161,9 +175,9 @@ ai --fix-perms
 
 ### Likely causes
 
-- `foot` is not installed on the host or in the expected path;
-- the current session is not Wayland;
-- the current socket ACLs could not be applied.
+- no supported terminal is installed on the host;
+- the command was not started from a Wayland session;
+- the restricted socket could not be created (see above).
 
 ### Check
 
@@ -175,7 +189,7 @@ echo "$WAYLAND_DISPLAY"
 
 ### Fix
 
-Re-run the setup or adapt the launcher if you prefer another terminal emulator.
+Install a supported terminal (`foot`, `alacritty`, `kitty`, `gnome-terminal`, `konsole`, or `xfce4-terminal`). To prefer one, run the setup again with `--launchers-only --preferred-terminal NAME`.
 
 ## The Distrobox already exists but no longer works properly
 
@@ -183,7 +197,6 @@ Re-run the setup or adapt the launcher if you prefer another terminal emulator.
 
 Remove and recreate the container with the setup script, especially if:
 
-- the name of the Wayland socket has changed;
 - the mounted volumes no longer match;
 - container dependencies are corrupted.
 
@@ -196,6 +209,7 @@ sudo loginctl disable-linger agent 2>/dev/null || true
 sudo loginctl terminate-user agent 2>/dev/null || true
 sudo pkill -u agent 2>/dev/null || true
 sudo rm -f /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-fix-perms /usr/local/bin/agent-stop /etc/agent-ia-env.conf
+sudo rm -rf /usr/local/lib/agent-ws /run/agent-ws
 sudo userdel -r agent
 sudo rm -rf /home/agent /run/user/1001
 sudo sed -i '/^agent:/d' /etc/subuid
