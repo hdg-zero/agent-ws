@@ -4,6 +4,10 @@
 [[ -n "${_LIB_AGENT_IA_ENV_LOADED:-}" ]] && return 0
 _LIB_AGENT_IA_ENV_LOADED=1
 
+_AGENT_WS_SCRIPTS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# Fichiers annexes installés sur l'hôte, propriété de root
+AGENT_WS_LIB_DIR="/usr/local/lib/agent-ws"
+
 bold() { printf "\033[1m%s\033[0m\n" "$*" >&2; }
 info() { printf "\n[INFO] %s\n" "$*" >&2; }
 warn() { printf "\n[ATTENTION] %s\n" "$*" >&2; }
@@ -359,13 +363,9 @@ setup_setup_shared_dir() {
   run_sudo usermod -aG "$SHARED_GROUP" "$MAIN_USER"
   run_sudo usermod -aG "$SHARED_GROUP" "$AGENT_USER"
   run_sudo mkdir -p "$SHARED_DIR"
-  run_sudo chown root:"$SHARED_GROUP" "$SHARED_DIR"
-  run_sudo chgrp -R "$SHARED_GROUP" "$SHARED_DIR" 2>/dev/null || true
-  run_sudo chmod 2770 "$SHARED_DIR"
-  run_sudo find "$SHARED_DIR" -type d -exec chmod 2770 {} + 2>/dev/null || true
-  run_sudo chmod -R g+rwX "$SHARED_DIR" 2>/dev/null || true
-  run_sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
-  run_sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
+  if ! run_sudo python3 -I "$_AGENT_WS_SCRIPTS/fix-shared-perms.py" "$SHARED_DIR" "$SHARED_GROUP"; then
+    warn "Certaines permissions de $SHARED_DIR n'ont pas pu être corrigées (voir ci-dessus)."
+  fi
 }
 
 setup_protect_main_home() {
@@ -904,6 +904,7 @@ EOF_AI
   rm -f "$tmp"
 
   # 5. agent-fix-perms
+  run_sudo install -D -m 0644 "$_AGENT_WS_SCRIPTS/fix-shared-perms.py" "$AGENT_WS_LIB_DIR/fix-shared-perms.py"
   tmp="$(_make_temp)"
   cat > "$tmp" <<'EOF_FIXPERMS'
 #!/usr/bin/env bash
@@ -924,14 +925,11 @@ if [[ ! -d "$SHARED_DIR" ]]; then
 fi
 
 echo "Correction des permissions sur '$SHARED_DIR' pour le groupe '$SHARED_GROUP'..."
-sudo chown root:"$SHARED_GROUP" "$SHARED_DIR" 2>/dev/null || true
-sudo chgrp -R "$SHARED_GROUP" "$SHARED_DIR" 2>/dev/null || true
-sudo chmod 2770 "$SHARED_DIR"
-sudo find "$SHARED_DIR" -type d -exec chmod 2770 {} + 2>/dev/null || true
-sudo chmod -R g+rwX "$SHARED_DIR" 2>/dev/null || true
-sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
-sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR" 2>/dev/null || true
-echo "✓ Permissions d'écriture du groupe '$SHARED_GROUP' restaurées avec succès sur '$SHARED_DIR'."
+if ! sudo python3 -I /usr/local/lib/agent-ws/fix-shared-perms.py "$SHARED_DIR" "$SHARED_GROUP"; then
+  echo "Erreur : certaines permissions n'ont pas pu être corrigées (voir ci-dessus)." >&2
+  exit 1
+fi
+echo "✓ Permissions du groupe '$SHARED_GROUP' à jour sur '$SHARED_DIR'."
 EOF_FIXPERMS
   run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-fix-perms
   rm -f "$tmp"
