@@ -14,8 +14,8 @@ git pull
 ```
 
 ### Ce que fait cette commande :
-1. **Préserve tes choix existants** : elle recharge les variables depuis `/etc/agent-ia-env.conf` (nom d'utilisateur, nom du conteneur, dossier partagé).
-2. **Configure l'umask `0002`** : elle ajoute `umask 0002` dans `/home/agent/.bashrc` et `.profile`, assurant que tous les nouveaux fichiers créés par l'IA ou ses outils restent modifiables par ton utilisateur principal.
+1. **Préserve tes choix existants** : elle recharge les variables depuis `/etc/agent-ia-env.conf` (utilisateurs, groupe, dossier partagé, conteneur, image, alias Wayland, terminal). Une option passée en ligne de commande reste prioritaire.
+2. **Configure l'umask `0002`** : elle ajoute `umask 0002` dans `/home/agent/.bashrc`, `.profile` et `.bash_profile`, sans modifier leur contenu existant et sans écrire en root dans ce home, assurant que tous les nouveaux fichiers créés par l'IA ou ses outils restent modifiables par ton utilisateur principal.
 3. **Configure Git pour le groupe** : elle définit `git config --global core.sharedRepository group` pour l'utilisateur `agent`.
 4. **Installe et actualise les lanceurs** : elle met à jour `/usr/local/bin/` avec les versions sécurisées (`agent-ia-enter`, `agent-shell`, `agent-run`, `ai`, `agent-stop`) et installe le nouveau lanceur `agent-fix-perms`.
 
@@ -24,6 +24,8 @@ Une fois la mise à jour terminée, applique les permissions réparées sur tes 
 ```bash
 agent-fix-perms
 ```
+
+> **v0.2.0 et versions suivantes sans ce correctif :** `--update` et `--launchers-only` réécrivaient la configuration avec les valeurs par défaut et pouvaient écraser les profils de l'utilisateur IA. Vérifie `/etc/agent-ia-env.conf`, ainsi que `.bashrc`, `.profile` et `.bash_profile` dans `/home/agent`. Les modèles d'origine sont dans `/etc/skel`.
 
 ---
 

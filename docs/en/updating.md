@@ -14,8 +14,8 @@ git pull
 ```
 
 ### What this command does:
-1. **Preserves existing settings**: reloads variables from `/etc/agent-ia-env.conf` (username, container name, shared directory).
-2. **Configures `umask 0002`**: adds `umask 0002` to `/home/agent/.bashrc` and `.profile`, ensuring all new files created by AI agents or their tools remain editable by your primary user.
+1. **Preserves existing settings**: reloads variables from `/etc/agent-ia-env.conf` (users, group, shared directory, container, image, Wayland alias, terminal). An option passed on the command line still takes precedence.
+2. **Configures `umask 0002`**: adds `umask 0002` to `/home/agent/.bashrc`, `.profile`, and `.bash_profile`, without changing their existing content and without writing to that home as root, ensuring all new files created by AI agents or their tools remain editable by your primary user.
 3. **Configures Git for group sharing**: sets `git config --global core.sharedRepository group` for user `agent`.
 4. **Installs and updates launchers**: updates `/usr/local/bin/` with secured versions (`agent-ia-enter`, `agent-shell`, `agent-run`, `ai`, `agent-stop`) and installs the new `agent-fix-perms` launcher.
 
@@ -24,6 +24,8 @@ Once the update completes, apply restored permissions across your existing proje
 ```bash
 agent-fix-perms
 ```
+
+> **v0.2.0 and later versions without this fix:** `--update` and `--launchers-only` rewrote the configuration with default values and could overwrite the AI user's profiles. Check `/etc/agent-ia-env.conf`, as well as `.bashrc`, `.profile`, and `.bash_profile` in `/home/agent`. The original templates are in `/etc/skel`.
 
 ---
 
