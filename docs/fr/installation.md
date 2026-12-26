@@ -195,6 +195,8 @@ Avec :
 - droits `2770` ;
 - ACL par défaut en lecture/écriture/exécution pour le groupe partagé.
 
+Le script refuse les dossiers système, les homes et les dossiers communs comme `/srv` ou `/opt`. Choisis un sous-dossier dédié.
+
 ### 5. Protège le home principal
 
 Le script propose :
@@ -248,6 +250,7 @@ Le script écrit :
 - `/usr/local/bin/ai`
 - `/usr/local/bin/agent-fix-perms`
 - `/usr/local/bin/agent-stop`
+- `/usr/local/lib/agent-ws/` (correction des permissions et réglage Git partagé)
 
 ## Installation manuelle des outils dans le conteneur
 
@@ -338,6 +341,14 @@ Pour tout supprimer dans le périmètre géré par le script :
 ./scripts/uninstall-agent-ia-env-noninteractive.sh --all
 ```
 
-`--all` supprime aussi l'utilisateur IA, son home, son runtime, ses entrées SubUID/SubGID, le groupe partagé et le dossier partagé.
+`--all` supprime aussi l'utilisateur IA, son home, son runtime et ses entrées SubUID/SubGID. **Les projets sont conservés**, ainsi que le groupe partagé qui permet d'y accéder.
+
+Pour effacer aussi les projets et le groupe :
+
+```bash
+./scripts/uninstall-agent-ia-env-noninteractive.sh --all --remove-shared-dir
+```
+
+Cette option n'accepte que le dossier enregistré dans `/etc/agent-ia-env.conf`.
 
 Sans option, la version non interactive échoue volontairement avec un message d'usage au lieu de ne rien faire silencieusement.

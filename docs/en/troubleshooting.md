@@ -139,12 +139,11 @@ ai --fix-perms
 
 1. **Recursively restore permissions and ACLs:**
    ```bash
-   sudo chown -R root:iawork /srv/ia-projets
-   sudo chmod 2770 /srv/ia-projets
+   sudo chown root:iawork /srv/ia-projets
+   sudo chgrp -R iawork /srv/ia-projets
    sudo find /srv/ia-projets -type d -exec chmod 2770 {} +
-   sudo chmod -R g+rwX /srv/ia-projets
-   sudo setfacl -R -m g:iawork:rwx,m::rwx /srv/ia-projets
-   sudo setfacl -R -d -m g:iawork:rwx,m::rwx /srv/ia-projets
+   sudo setfacl -R -m g:iawork:rwX /srv/ia-projets
+   sudo setfacl -R -d -m g:iawork:rwx /srv/ia-projets
    ```
 
 2. **Verify the AI user's umask:**

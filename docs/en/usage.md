@@ -56,7 +56,7 @@ ai --bg <command> [arguments...]
 ai --fix-perms
 ```
 
-> **Note:** The `--bg` option completely detaches the process from the host terminal via a new session (`setsid`), releasing the prompt immediately and allowing the terminal window to be closed without interrupting the background application.
+> **Note:** The `--bg` option completely detaches the process from the host terminal via a new session (`setsid`), releasing the prompt immediately and allowing the terminal window to be closed without interrupting the background application. If `sudo` asks for a password, you enter it before the process detaches. The command output is available with `journalctl -t agent-ws-bg`.
 
 ### Restore shared folder write permissions
 
@@ -64,7 +64,13 @@ ai --fix-perms
 agent-fix-perms
 ```
 
-If third-party programs or tools create files with restrictive permissions, this command instantly reapplies the `setgid` bit (`2770`), `g+rwX` permissions, and default POSIX ACLs on `/srv/ia-projets`.
+If third-party programs or tools create files with restrictive permissions, this command restores the group's permissions on `/srv/ia-projets`:
+
+- directories get mode `2770` and default ACLs;
+- files give the group the same permissions as their owner: a document does not become executable, and a read-only file stays read-only;
+- owners are preserved and symbolic links are not followed.
+
+The command prints how many items it fixed and exits with an error if some could not be fixed.
 
 ### Stop the container and AI session
 

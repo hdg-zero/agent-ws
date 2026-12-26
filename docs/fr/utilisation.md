@@ -56,7 +56,7 @@ ai --bg <commande> [arguments...]
 ai --fix-perms
 ```
 
-> **Note :** L'option `--bg` détache complètement le processus du terminal hôte via une nouvelle session (`setsid`), libérant immédiatement le prompt et permettant de fermer la fenêtre de terminal sans interrompre l'application en arrière-plan.
+> **Note :** L'option `--bg` détache complètement le processus du terminal hôte via une nouvelle session (`setsid`), libérant immédiatement le prompt et permettant de fermer la fenêtre de terminal sans interrompre l'application en arrière-plan. Si `sudo` demande un mot de passe, il est saisi avant le détachement. La sortie de la commande est consultable avec `journalctl -t agent-ws-bg`.
 
 ### Restaurer les droits d'écriture du dossier partagé
 
@@ -64,7 +64,13 @@ ai --fix-perms
 agent-fix-perms
 ```
 
-Si des programmes ou des outils tiers créent des fichiers avec un masque restrictif, cette commande réapplique instantanément le bit `setgid` (`2770`), les droits `g+rwX` et les ACLs par défaut sur `/srv/ia-projets`.
+Si des programmes ou des outils tiers créent des fichiers avec un masque restrictif, cette commande rétablit les droits du groupe sur `/srv/ia-projets` :
+
+- les dossiers reçoivent le mode `2770` et les ACL par défaut ;
+- les fichiers donnent au groupe les mêmes droits qu'à leur propriétaire : un document ne devient pas exécutable, et un fichier en lecture seule le reste ;
+- les propriétaires sont conservés et les liens symboliques ne sont pas suivis.
+
+La commande affiche le nombre d'éléments corrigés et se termine en erreur si certains n'ont pas pu l'être.
 
 ### Arrêter le conteneur et la session IA
 

@@ -16,7 +16,7 @@ git pull
 ### What this command does:
 1. **Preserves existing settings**: reloads variables from `/etc/agent-ia-env.conf` (users, group, shared directory, container, image, Wayland alias, terminal). An option passed on the command line still takes precedence.
 2. **Configures `umask 0002`**: adds `umask 0002` to `/home/agent/.bashrc`, `.profile`, and `.bash_profile`, without changing their existing content and without writing to that home as root, ensuring all new files created by AI agents or their tools remain editable by your primary user.
-3. **Configures Git for group sharing**: sets `git config --global core.sharedRepository group` for user `agent`.
+3. **Configures Git for group sharing**: sets `git config --global core.sharedRepository group` for user `agent`. For your primary user, the setting only applies to repositories inside the shared directory (`includeIf`). If an earlier version enabled it for all your repositories, remove it with `git config --global --unset core.sharedRepository`.
 4. **Installs and updates launchers**: updates `/usr/local/bin/` with secured versions (`agent-ia-enter`, `agent-shell`, `agent-run`, `ai`, `agent-stop`) and installs the new `agent-fix-perms` launcher.
 
 Once the update completes, apply restored permissions across your existing projects:
@@ -43,12 +43,11 @@ sudo -u agent git config --global core.sharedRepository group
 ### 2. Repair existing file permissions
 To fix files already created with restrictive ACL masks (`#effective:r--`):
 ```bash
-sudo chown -R root:iawork /srv/ia-projets
-sudo chmod 2770 /srv/ia-projets
+sudo chown root:iawork /srv/ia-projets
+sudo chgrp -R iawork /srv/ia-projets
 sudo find /srv/ia-projets -type d -exec chmod 2770 {} +
-sudo chmod -R g+rwX /srv/ia-projets
-sudo setfacl -R -m g:iawork:rwx,m::rwx /srv/ia-projets
-sudo setfacl -R -d -m g:iawork:rwx,m::rwx /srv/ia-projets
+sudo setfacl -R -m g:iawork:rwX /srv/ia-projets
+sudo setfacl -R -d -m g:iawork:rwx /srv/ia-projets
 ```
 
 ### 3. Update launchers only

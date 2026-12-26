@@ -195,6 +195,8 @@ With:
 - permissions `2770`;
 - default read/write/execute ACLs for the shared group.
 
+The script rejects system directories, home directories, and common directories such as `/srv` or `/opt`. Choose a dedicated subdirectory.
+
 ### 5. Protects the main home directory
 
 The script proposes:
@@ -248,6 +250,7 @@ The script writes:
 - `/usr/local/bin/ai`
 - `/usr/local/bin/agent-fix-perms`
 - `/usr/local/bin/agent-stop`
+- `/usr/local/lib/agent-ws/` (permission repair and shared Git setting)
 
 ## Manual installation of tools inside the container
 
@@ -338,6 +341,14 @@ To remove everything within the scope managed by the script:
 ./scripts/uninstall-agent-ia-env-noninteractive.sh --all
 ```
 
-`--all` also removes the AI user, its home directory, runtime, SubUID/SubGID entries, the shared group, and the shared project directory.
+`--all` also removes the AI user, its home directory, runtime, and SubUID/SubGID entries. **Projects are kept**, along with the shared group that gives access to them.
+
+To delete the projects and the group as well:
+
+```bash
+./scripts/uninstall-agent-ia-env-noninteractive.sh --all --remove-shared-dir
+```
+
+This option only accepts the directory recorded in `/etc/agent-ia-env.conf`.
 
 Without any options, the non-interactive variant fails intentionally with a usage message instead of silently doing nothing.

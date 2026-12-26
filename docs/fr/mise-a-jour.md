@@ -16,7 +16,7 @@ git pull
 ### Ce que fait cette commande :
 1. **Préserve tes choix existants** : elle recharge les variables depuis `/etc/agent-ia-env.conf` (utilisateurs, groupe, dossier partagé, conteneur, image, alias Wayland, terminal). Une option passée en ligne de commande reste prioritaire.
 2. **Configure l'umask `0002`** : elle ajoute `umask 0002` dans `/home/agent/.bashrc`, `.profile` et `.bash_profile`, sans modifier leur contenu existant et sans écrire en root dans ce home, assurant que tous les nouveaux fichiers créés par l'IA ou ses outils restent modifiables par ton utilisateur principal.
-3. **Configure Git pour le groupe** : elle définit `git config --global core.sharedRepository group` pour l'utilisateur `agent`.
+3. **Configure Git pour le groupe** : elle définit `git config --global core.sharedRepository group` pour l'utilisateur `agent`. Pour ton utilisateur principal, le réglage est limité aux dépôts du dossier partagé (`includeIf`). Si une version précédente l'avait activé pour tous tes dépôts, retire-le avec `git config --global --unset core.sharedRepository`.
 4. **Installe et actualise les lanceurs** : elle met à jour `/usr/local/bin/` avec les versions sécurisées (`agent-ia-enter`, `agent-shell`, `agent-run`, `ai`, `agent-stop`) et installe le nouveau lanceur `agent-fix-perms`.
 
 Une fois la mise à jour terminée, applique les permissions réparées sur tes projets existants :
@@ -43,12 +43,11 @@ sudo -u agent git config --global core.sharedRepository group
 ### 2. Réparer les permissions des fichiers existants
 Pour corriger les fichiers déjà créés qui ont un masque d'ACL restrictif (`#effective:r--`) :
 ```bash
-sudo chown -R root:iawork /srv/ia-projets
-sudo chmod 2770 /srv/ia-projets
+sudo chown root:iawork /srv/ia-projets
+sudo chgrp -R iawork /srv/ia-projets
 sudo find /srv/ia-projets -type d -exec chmod 2770 {} +
-sudo chmod -R g+rwX /srv/ia-projets
-sudo setfacl -R -m g:iawork:rwx,m::rwx /srv/ia-projets
-sudo setfacl -R -d -m g:iawork:rwx,m::rwx /srv/ia-projets
+sudo setfacl -R -m g:iawork:rwX /srv/ia-projets
+sudo setfacl -R -d -m g:iawork:rwx /srv/ia-projets
 ```
 
 ### 3. Mettre à jour les lanceurs uniquement
