@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installation et mise à jour : exécution réelle dans un environnement isolé (voir lib-isolated.sh).
 #
-# Usage : tests/test_install_update.sh [dossier-des-scripts]
+# Usage : tests/test_install_update.sh [racine-du-dépôt]
 set -Eeuo pipefail
 
 # shellcheck disable=SC1091
@@ -19,9 +19,9 @@ reset_env
 
 echo "=== 2. Conservation de la configuration ==="
 run "$NONINT" --agent-user "$BOT" --shared-group awsgrp --shared-dir /srv/perso \
-  --box-name mybox --box-image example.org/img:1 --wayland-alias wayland-perso --preferred-terminal kitty
+  --box-name mybox --box-image example.org/img:1 --wayland-mode direct --preferred-terminal kitty
 check "Installation initiale personnalisée" test "$RC" -eq 0
-sed -i 's|^WAYLAND_SOURCE_SOCKET=.*|WAYLAND_SOURCE_SOCKET="/run/user/4242/wayland-1"|; s|^WAYLAND_AVAILABLE=.*|WAYLAND_AVAILABLE="1"|' "$CONF"
+sed -i 's|^WAYLAND_LEGACY_MOUNT=.*|WAYLAND_LEGACY_MOUNT="/run/user/4242/wayland-1"|' "$CONF"
 cp "$CONF" /tmp/conf.ref
 for mode in --launchers-only --update; do
   cp /tmp/conf.ref "$CONF"
@@ -31,13 +31,27 @@ for mode in --launchers-only --update; do
 done
 run "$NONINT" --launchers-only --box-name autrebox
 check "Une option explicite reste prioritaire" conf_is BOX_NAME autrebox
-check "Les autres valeurs sont conservées" conf_is WAYLAND_ALIAS wayland-perso
+check "Les autres valeurs sont conservées" conf_is WAYLAND_MODE direct
 run env BOX_NAME=envbox "$NONINT" --launchers-only
 check "Une variable d'environnement prime sur la configuration" conf_is BOX_NAME envbox
 cp /tmp/conf.ref "$CONF"
 run "$S/setup-agent-ia-env.sh"
 check "L'installation interactive aboutit sur une configuration existante" test "$RC" -eq 0
 check "L'installation interactive propose les valeurs existantes" conf_is SHARED_DIR /srv/perso
+
+# Configuration écrite par une version 0.x
+sed '/^WAYLAND_/d' /tmp/conf.ref > "$CONF"
+printf 'WAYLAND_ALIAS="wayland-perso"\nWAYLAND_SOURCE_SOCKET="/run/user/4242/wayland-1"\nWAYLAND_AVAILABLE="1"\n' >> "$CONF"
+run "$NONINT" --launchers-only --wayland-alias ancien
+check "Une option 0.x sans objet est acceptée" test "$RC" -eq 0
+check "Migration 0.x : mode restreint par défaut" conf_is WAYLAND_MODE restricted
+check "Migration 0.x : ancien montage mémorisé" conf_is WAYLAND_LEGACY_MOUNT /run/user/4242/wayland-1
+run "$NONINT" --recreate-box
+check "Un conteneur recréé n'utilise plus l'ancien montage" conf_is WAYLAND_LEGACY_MOUNT ""
+run "$NONINT" --box-image 'x"; touch /tmp/injection; "'
+check "Une image invalide est refusée" test "$RC" -ne 0
+run "$NONINT" --agent-user
+check "Une option sans valeur est expliquée" grep -q "attend une valeur" /tmp/out
 reset_env
 
 echo "=== 3. Conservation des profils de l'utilisateur IA ==="

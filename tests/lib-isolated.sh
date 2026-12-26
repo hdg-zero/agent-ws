@@ -10,13 +10,13 @@ TESTS_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SELF="$TESTS_DIR/$(basename -- "${BASH_SOURCE[1]}")"
 
 if [[ "${1:-}" != "--inside" ]]; then
-  SCRIPTS_SRC="${1:-$TESTS_DIR/../scripts}"
+  REPO_SRC="${1:-$TESTS_DIR/..}"
   # Copie préalable : root dans un conteneur rootless ne lit pas forcément le dépôt partagé.
   STAGE="$(mktemp -d)"
   trap 'rm -rf "$STAGE"' EXIT
-  mkdir "$STAGE/scripts"
-  find "$SCRIPTS_SRC" -maxdepth 1 -type f -exec cp -t "$STAGE/scripts" {} +
-  cp "$TESTS_DIR/lib-isolated.sh" "$STAGE/"
+  mkdir "$STAGE/repo"
+  cp -R "$REPO_SRC/scripts" "$REPO_SRC/lib" "$REPO_SRC/launchers" "$STAGE/repo/"
+  cp "$TESTS_DIR/lib-isolated.sh" "$TESTS_DIR/fake-compositor.py" "$STAGE/"
   cp "$SELF" "$STAGE/test.sh"
   sudo unshare --mount --pid --fork --mount-proc \
     bash "$STAGE/test.sh" --inside "$STAGE" "$(readlink /proc/self/ns/mnt)"
@@ -32,21 +32,23 @@ fi
 
 mount --make-rprivate /
 mount -t tmpfs -o mode=755 tmpfs /mnt
-cp -R "$STAGE/scripts" /mnt/scripts
+cp -R "$STAGE/repo" /mnt/repo
+cp "$STAGE/fake-compositor.py" /mnt/
 cp -a /etc /mnt/etc
-chmod -R a+rX /mnt/scripts
+chmod -R a+rX /mnt/repo /mnt/fake-compositor.py
 mount --bind /mnt/etc /etc
-for dir in /home /srv /usr/local /run/user /run/host /run/dbus /run/sudo \
-  /var/log /var/lib /var/db /var/spool/mail /Projets /tmp; do
+for dir in /home /srv /usr/local /run /var/log /var/lib /var/db /var/spool/mail /Projets /tmp; do
   if [[ -d "$dir" ]]; then mount -t tmpfs -o mode=755 tmpfs "$dir"; fi
 done
-mkdir -p /usr/local/{bin,sbin,lib}
+mkdir -p /usr/local/{bin,sbin,lib} /run/user
+# Comme dans un Distrobox, où /run/host donne accès aux fichiers de l'hôte
+ln -s / /run/host
 chmod 1777 /tmp
 cd /
 
 CONF=/etc/agent-ia-env.conf
 # shellcheck disable=SC2034
-S=/mnt/scripts
+S=/mnt/repo/scripts
 MAIN=awsmain
 BOT=awsagent
 rm -f "$CONF"
@@ -105,7 +107,7 @@ run() {
 # shellcheck disable=SC2329
 reset_env() {
   userdel -r "$BOT" >/dev/null 2>&1 || true
-  rm -rf "$CONF" /usr/local/bin/* /usr/local/lib/agent-ws
+  rm -rf "$CONF" /usr/local/bin/* /usr/local/lib/agent-ws /run/agent-ws
 }
 finish() {
   echo "======================================="

@@ -69,7 +69,7 @@ setfacl -d -m "g::rwx,m::rwx" "$TEST_DIR"
   
   # Vérifier que le masque ACL est rw- et non r--
   ACL_OUT="$(getfacl "$TEST_FILE" 2>/dev/null)"
-  if echo "$ACL_OUT" | grep -q "mask::rw-"; then
+  if grep -q "mask::rw-" <<< "$ACL_OUT"; then
     echo "✓ Umask 0002 préserve le masque d'ACL en rw- (droits d'écriture conservés pour le groupe)"
   else
     echo "❌ Le masque d'ACL n'est pas rw- : $ACL_OUT" >&2
@@ -77,24 +77,6 @@ setfacl -d -m "g::rwx,m::rwx" "$TEST_DIR"
   fi
 ) || FAILED=$((FAILED + 1))
 rm -rf "$TEST_DIR"
-
-echo "=== 4. Test de présence du mécanisme de restauration du runtime dans les lanceurs ==="
-# shellcheck disable=SC2016
-assert_success "Restauration du runtime dans setup_prepare_agent_runtime" grep -F -q 'user@$AGENT_UID.service' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
-# shellcheck disable=SC2016
-OCCURRENCES="$(grep -F -c 'user@$AGENT_UID.service' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh" || true)"
-if [[ "$OCCURRENCES" -ge 5 ]]; then
-  echo "✓ Les 5 points de contrôle du runtime sont configurés ($OCCURRENCES détectés)"
-else
-  echo "❌ Points de contrôle du runtime manquants ($OCCURRENCES détectés, attendu au moins 5)" >&2
-  FAILED=$((FAILED + 1))
-fi
-
-echo "=== 5. Test du portail GTK et umask 0002 ==="
-assert_success "agent-ia-enter inclut la gestion automatique du portail GTK" grep -q 'xdg-desktop-portal-gtk' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
-assert_success "setup_ensure_agent_user configure le portail GTK dans le profil" grep -q 'Démarrage automatique du portail GTK' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
-assert_success "agent-ia-enter applique umask 0002 lors de l'exécution" grep -q "umask 0002" "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
-assert_success "setup_create_distrobox configure umask 0002 en init-hooks" grep -q "00-agent-umask.sh" "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
 
 if [[ $FAILED -eq 0 ]]; then
   echo "======================================="

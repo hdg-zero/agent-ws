@@ -2,7 +2,7 @@
 # Chemins, permissions, ai --bg, Git et désinstallation : exécution réelle dans un environnement
 # isolé (voir lib-isolated.sh).
 #
-# Usage : tests/test_hardening.sh [dossier-des-scripts]
+# Usage : tests/test_hardening.sh [racine-du-dépôt]
 set -Eeuo pipefail
 
 # shellcheck disable=SC1091
@@ -113,7 +113,17 @@ check "Dépôt partagé : écriture de groupe" test "$(as_main git -C "$SHARED/d
 check "Dépôt personnel : réglage absent" test -z "$(as_main git -C "/home/$MAIN/prive" config core.sharedRepository || true)"
 check "Dépôt personnel : droits inchangés" mode_is 755 "/home/$MAIN/prive/.git/objects"
 
-echo "=== 5. Désinstallation ==="
+echo "=== 5. Restauration du runtime après agent-stop ==="
+run agent-stop
+check "agent-stop réussit" test "$RC" -eq 0
+rm -rf "/run/user/$(id -u "$BOT")"
+run agent-run id -un
+check "Un lanceur recrée le runtime" test -d "/run/user/$(id -u "$BOT")"
+check "La commande s'exécute sous l'identité de l'agent" grep -qx "$BOT" /tmp/out
+run ai --version
+check "ai --version affiche la version" grep -qx "agent-ws $(cat /mnt/repo/lib/VERSION)" /tmp/out
+
+echo "=== 6. Désinstallation ==="
 printf '#!/bin/bash\nexit 8\n' > /usr/local/sbin/userdel
 chmod 755 /usr/local/sbin/userdel
 run "$UNINST" --all
