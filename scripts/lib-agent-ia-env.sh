@@ -282,6 +282,50 @@ setup_install_host_packages() {
   run_sudo pacman -S --needed podman distrobox acl fuse-overlayfs slirp4netns passt python
 }
 
+# Complète les profils shell de l'utilisateur IA (umask 0002 et portail GTK).
+# Tout est lu et écrit sous l'identité de l'agent, jamais en root : son home (0700) est illisible
+# pour l'utilisateur principal, et l'agent pourrait y placer un lien symbolique vers un fichier système.
+setup_configure_agent_profiles() {
+  local agent_home portal_block
+  agent_home="$(getent passwd "$AGENT_USER" 2>/dev/null | cut -d: -f6)"
+  [[ -z "$agent_home" ]] && agent_home="/home/$AGENT_USER"
+
+  portal_block="$(cat <<'EOF_PORTAL'
+# Démarrage automatique du portail GTK pour les applications Wayland (sélecteurs de fichiers)
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ]; then
+  if ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.impl.portal.desktop.gtk" >/dev/null 2>&1; then
+    /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+  fi
+fi
+EOF_PORTAL
+)"
+
+  # shellcheck disable=SC2016
+  if ! run_sudo -H -u "$AGENT_USER" env HOME="$agent_home" bash -c '
+    cd "$HOME" || exit 1
+    umask 0022
+    status=0
+
+    # Ajoute le bloc $3 au fichier $1 si le motif $2 en est absent
+    append_once() {
+      if grep -qF -- "$2" "$1" 2>/dev/null; then return 0; fi
+      # Terminer la dernière ligne si nécessaire
+      if [[ -s "$1" && -n "$(tail -c 1 -- "$1")" ]]; then echo >> "$1" || return 1; fi
+      printf "%s\n" "$3" >> "$1"
+    }
+
+    for file in .bashrc .profile .bash_profile; do
+      append_once "$file" "umask 0002" "umask 0002" || status=1
+    done
+    for file in .bashrc .bash_profile; do
+      append_once "$file" "xdg-desktop-portal-gtk" "$1" || status=1
+    done
+    exit "$status"
+  ' bash "$portal_block"; then
+    warn "Certains profils de $AGENT_USER n'ont pas pu être complétés dans $agent_home."
+  fi
+}
+
 setup_ensure_agent_user() {
   if id "$AGENT_USER" >/dev/null 2>&1; then
     info "L'utilisateur $AGENT_USER existe déjà."
@@ -290,46 +334,11 @@ setup_ensure_agent_user() {
     run_sudo passwd -l "$AGENT_USER" || true
   fi
 
-  # Configuration de l'umask 0002 pour l'utilisateur IA afin de garantir les droits d'écriture de groupe
-  local agent_home
-  agent_home="$(getent passwd "$AGENT_USER" 2>/dev/null | cut -d: -f6)"
-  [[ -z "$agent_home" ]] && agent_home="/home/$AGENT_USER"
-  if [[ -d "$agent_home" ]]; then
-    for profile_file in "$agent_home/.bashrc" "$agent_home/.profile" "$agent_home/.bash_profile"; do
-      if [[ -f "$profile_file" ]]; then
-        if ! grep -q "umask 0002" "$profile_file"; then
-          run_sudo sh -c "echo 'umask 0002' >> '$profile_file'"
-        fi
-      else
-        run_sudo sh -c "echo 'umask 0002' > '$profile_file'"
-        run_sudo chown "$AGENT_USER:$AGENT_USER" "$profile_file"
-      fi
-    done
+  # Requis par run_as_agent ci-dessous, avant l'étape qui prépare le runtime
+  AGENT_UID="$(id -u "$AGENT_USER")"
+  AGENT_RUNTIME="/run/user/$AGENT_UID"
 
-    # Démarrage automatique du portail GTK pour les applications Wayland (sélecteurs de fichiers)
-    local portal_tmp
-    portal_tmp="$(_make_temp)"
-    cat > "$portal_tmp" <<'EOF_PORTAL'
-
-# Démarrage automatique du portail GTK pour les applications Wayland (sélecteurs de fichiers)
-if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x /usr/lib/xdg-desktop-portal-gtk ]; then
-  if ! dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner string:"org.freedesktop.impl.portal.desktop.gtk" >/dev/null 2>&1; then
-    /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
-  fi
-fi
-EOF_PORTAL
-
-    for profile_file in "$agent_home/.bashrc" "$agent_home/.bash_profile"; do
-      if [[ -f "$profile_file" ]]; then
-        if ! grep -q "xdg-desktop-portal-gtk" "$profile_file"; then
-          run_sudo sh -c "cat '$portal_tmp' >> '$profile_file'"
-        fi
-      else
-        run_sudo install -m 0644 -o "$AGENT_USER" -g "$AGENT_USER" "$portal_tmp" "$profile_file"
-      fi
-    done
-    rm -f "$portal_tmp"
-  fi
+  setup_configure_agent_profiles
 
   # Configuration de Git côté utilisateur hôte et agent pour partager l'écriture sur les dépôts
   if command_exists git; then
