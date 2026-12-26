@@ -193,6 +193,10 @@ load_config_or_defaults() {
 
 write_config_file() {
   local tmp config_file="${1:-${CONFIG_FILE:-/etc/agent-ia-env.conf}}"
+  # L'ancien montage appartient au conteneur enregistré, pas à celui qui le remplace
+  if [[ -r "$config_file" ]] && ! grep -qxF "BOX_NAME=\"$BOX_NAME\"" "$config_file"; then
+    WAYLAND_LEGACY_MOUNT=""
+  fi
   tmp="$(_make_temp)"
   cat > "$tmp" <<EOF_CONF
 # Configuration générée par setup-agent-ia-env.sh
@@ -222,6 +226,11 @@ run_as_agent() {
     LOGNAME="$AGENT_USER" \
     SHELL=/bin/bash \
     "$@"
+}
+
+print_legacy_box_notice() {
+  if [[ -z "${WAYLAND_LEGACY_MOUNT:-}" ]]; then return 0; fi
+  info "Le conteneur $BOX_NAME monte encore le socket Wayland principal (création antérieure à la v2). Il fonctionne, sans accès à ce socket. Pour retirer le montage, voir docs/fr/mise-a-jour.md."
 }
 
 print_setup_summary() {

@@ -146,6 +146,7 @@ main() {
   run_step "$CREATE_DISTROBOX" "Création du Distrobox" step_create_distrobox_noninteractive
   run_step "$INSTALL_LAUNCHERS" "Installation des lanceurs" setup_install_launchers
 
+  print_legacy_box_notice
   info "Configuration non interactive terminée."
 }
 

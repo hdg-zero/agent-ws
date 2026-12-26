@@ -82,8 +82,23 @@ setfacl -m "u:$BOT:x" "$MAIN_RUNTIME"
 setfacl -m "u:$BOT:rw" "$RAW"
 check "Situation de départ : l'agent atteint le socket principal" agent_sees zwlr_screencopy_manager_v1 "$RAW"
 sed -i "s|^WAYLAND_LEGACY_MOUNT=.*|WAYLAND_LEGACY_MOUNT=\"$RAW\"|" "$CONF"
+# Le conteneur simulé note s'il a pu atteindre l'ancien montage à son démarrage
+mv /usr/local/sbin/distrobox /usr/local/sbin/distrobox.ref
+cat > /usr/local/sbin/distrobox <<EOF_MOCK
+#!/bin/bash
+if [[ ! -e /tmp/demarre ]]; then test -e "$RAW" && touch /tmp/demarre; fi
+exec /usr/local/sbin/distrobox.ref "\$@"
+EOF_MOCK
+printf '#!/bin/bash\n[[ -e /tmp/demarre ]] && echo running || echo exited\n' > /usr/local/sbin/podman
+chmod 755 /usr/local/sbin/{distrobox,podman}
 run_gui ai true
-check "L'ancien montage reste atteignable par Podman" as_bot test -e "$RAW"
+check "Podman atteint l'ancien montage au démarrage" test -e /tmp/demarre
+check "Le droit de traverser le runtime principal est retiré ensuite" no_agent_acl "$MAIN_RUNTIME"
+rm -f /tmp/demarre
+run ai true
+check "Même chose sans session graphique" test -e /tmp/demarre
+check "Aucun droit restant sans session graphique" no_agent_acl "$MAIN_RUNTIME"
+mv /usr/local/sbin/distrobox.ref /usr/local/sbin/distrobox
 check "Le socket principal n'est plus utilisable" agent_blind "$RAW"
 sed -i 's|^WAYLAND_LEGACY_MOUNT=.*|WAYLAND_LEGACY_MOUNT=""|' "$CONF"
 

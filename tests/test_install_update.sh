@@ -46,6 +46,11 @@ run "$NONINT" --launchers-only --wayland-alias ancien
 check "Une option 0.x sans objet est acceptée" test "$RC" -eq 0
 check "Migration 0.x : mode restreint par défaut" conf_is WAYLAND_MODE restricted
 check "Migration 0.x : ancien montage mémorisé" conf_is WAYLAND_LEGACY_MOUNT /run/user/4242/wayland-1
+check "Migration 0.x : le montage restant est signalé" grep -q "monte encore le socket" /tmp/out
+cp "$CONF" /tmp/conf.migree
+run "$NONINT" --update --box-name nouvelle-boite
+check "Un autre conteneur n'hérite pas de l'ancien montage" conf_is WAYLAND_LEGACY_MOUNT ""
+cp /tmp/conf.migree "$CONF"
 run "$NONINT" --recreate-box
 check "Un conteneur recréé n'utilise plus l'ancien montage" conf_is WAYLAND_LEGACY_MOUNT ""
 run "$NONINT" --box-image 'x"; touch /tmp/injection; "'

@@ -62,6 +62,25 @@ current_wayland_socket() {
   if [[ -S "$path" ]]; then printf "%s" "$path"; fi
 }
 
+# Un conteneur créé avant la v2 monte le socket principal : Podman doit pouvoir l'atteindre au
+# démarrage. Le droit de traverser le runtime principal n'est accordé que pendant ce démarrage,
+# car il donnerait aussi accès aux autres sockets ouverts à tous, dont PipeWire (micro et son).
+start_legacy_container() {
+  local dir state
+  if [[ "$WAYLAND_MODE" == direct || -z "${WAYLAND_LEGACY_MOUNT:-}" ]]; then return 0; fi
+  dir="$(dirname "$WAYLAND_LEGACY_MOUNT")"
+  if [[ ! -d "$dir" ]]; then return 0; fi
+  build_agent_env
+  state="$(sudo -H -u "$AGENT_USER" env "${AGENT_ENV[@]}" \
+    podman container inspect -f "{{.State.Status}}" "$BOX_NAME" 2>/dev/null)" || true
+  if [[ "$state" == running ]]; then return 0; fi
+  (
+    trap 'setfacl -x "u:$AGENT_USER" "$dir" 2>/dev/null || true' EXIT
+    setfacl -m "u:$AGENT_USER:x" "$dir"
+    sudo -H -u "$AGENT_USER" env "${AGENT_ENV[@]}" distrobox enter --no-workdir "$BOX_NAME" -- true
+  )
+}
+
 # Donne à l'agent un accès à l'affichage. $1 vaut "box" (conteneur) ou "host".
 # Définit AGENT_DISPLAY, vide si aucun affichage n'est disponible.
 #   restricted : socket filtré par le compositeur, sans droit sur la session principale
@@ -78,14 +97,7 @@ prepare_wayland() {
     target="$source"
   else
     # Retire l'accès direct laissé par les versions 0.x
-    setfacl -x "u:$AGENT_USER" "$source" 2>/dev/null || true
-    if [[ "$where" == box && -n "${WAYLAND_LEGACY_MOUNT:-}" ]]; then
-      # Conteneur créé avant la v2 : Podman doit atteindre l'ancien point de montage pour démarrer.
-      # Le socket lui-même reste inaccessible à l'agent.
-      setfacl -m "u:$AGENT_USER:x" "$(dirname "$source")"
-    else
-      setfacl -x "u:$AGENT_USER" "$(dirname "$source")" 2>/dev/null || true
-    fi
+    setfacl -x "u:$AGENT_USER" "$source" "$(dirname "$source")" 2>/dev/null || true
     target="$AGENT_WS_RUN/$(basename "$source")"
     if [[ ! -d "$AGENT_WS_RUN" ]]; then
       sudo install -d -m 2750 -o "$MAIN_USER" -g "$AGENT_USER" "$AGENT_WS_RUN"

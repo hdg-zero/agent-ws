@@ -10,6 +10,7 @@ print_banner
 load_config
 ensure_agent_runtime
 leave_private_directory
+start_legacy_container
 prepare_wayland box
 build_agent_env
 umask 0002

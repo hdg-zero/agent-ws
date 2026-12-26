@@ -99,6 +99,7 @@ main() {
     setup_install_launchers
   fi
 
+  print_legacy_box_notice
   bold "Installation terminée"
   cat <<EOF_DONE
 
