@@ -26,6 +26,7 @@ Vérifie ensuite ces points :
 
 | Ce qui change | Que faire |
 |---|---|
+| Des shells ou applications de l'agent étaient ouverts pendant la mise à jour | Leurs fenêtres restent affichées, mais ils ne peuvent plus en ouvrir. Ferme-les avec `agent-stop`, puis relance `ai`. |
 | Un outil de l'agent capture l'écran, simule le clavier ou lit le presse-papiers en arrière-plan | Il ne fonctionne plus, c'est l'effet recherché. `--wayland-mode direct` rétablit l'ancien accès, sans filtrage. |
 | Le compositeur ne propose pas `security-context-v1` | Les commandes s'exécutent sans affichage, avec un avertissement. Utilise `--wayland-mode direct`. |
 | Tes scripts emploient `--wayland-alias` ou `--skip-wayland-acl` | Ces options sont ignorées. Retire-les. |

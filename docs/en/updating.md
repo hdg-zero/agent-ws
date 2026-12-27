@@ -26,6 +26,7 @@ Then check the following:
 
 | What changes | What to do |
 |---|---|
+| Agent shells or applications were open during the update | Their windows stay visible, but they can no longer open new ones. Close them with `agent-stop`, then run `ai` again. |
 | An agent tool captures the screen, simulates the keyboard, or reads the clipboard in the background | It no longer works, which is the intended effect. `--wayland-mode direct` restores the previous access, without filtering. |
 | The compositor does not offer `security-context-v1` | Commands run without a display, with a warning. Use `--wayland-mode direct`. |
 | Your scripts use `--wayland-alias` or `--skip-wayland-acl` | These options are ignored. Remove them. |
