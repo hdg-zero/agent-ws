@@ -25,7 +25,7 @@ jobs:
     steps:
       # Arch ne prend pas en charge les mises à jour partielles : tout est mis à jour.
       - name: Installer les paquets
-        run: pacman -Syu --noconfirm --needed acl actionlint git python shellcheck sudo
+        run: pacman -Syu --noconfirm --needed acl actionlint desktop-file-utils git python shellcheck sudo
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,3 +50,17 @@ jobs:
 
       - name: Affichage Wayland
         run: tests/test_wayland.sh
+
+      - name: Commande agent-ws, hôte et paquet
+        run: tests/test_integration.sh
+
+  paquet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Construire et installer le paquet Arch
+        run: packaging/build.sh publication

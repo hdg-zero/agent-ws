@@ -1,0 +1,24 @@
+# Maintainer: hdg-zero <hdg-zero@pm.me>
+pkgname=agent-ws
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Compte Linux séparé et conteneur pour les agents IA, avec un affichage Wayland restreint"
+arch=('any')
+url="https://github.com/hdg-zero/agent-ws"
+license=('MIT')
+depends=('acl' 'distrobox' 'fuse-overlayfs' 'hicolor-icon-theme' 'passt' 'podman' 'python'
+         'slirp4netns' 'sudo')
+makedepends=('git')
+optdepends=('git: partage des dépôts entre les deux comptes'
+            'kitty: terminal graphique'
+            'foot: terminal graphique'
+            'alacritty: terminal graphique')
+install=agent-ws.install
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+package() {
+  cd "$pkgname"
+  scripts/install-files.sh "$pkgdir" /usr
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}
