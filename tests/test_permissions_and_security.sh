@@ -38,19 +38,23 @@ assert_fail "Chemin avec traversée .." validate_path "Test" "/var/../etc"
 assert_fail "Chemin avec traversée .. imbriquée" validate_path "Test" "/home/agent/../../etc"
 assert_fail "Chemin avec caractères spéciaux" validate_path "Test" "/srv/ia-projets;rm -rf /"
 
-echo "=== 2. Test de sécurité sur la suppression (validate_shared_dir_for_deletion) ==="
+echo "=== 2. Test des dossiers partagés refusés (validate_shared_dir) ==="
 export MAIN_USER="mainuser"
 export AGENT_USER="agent"
 
-assert_fail "Suppression de la racine /" validate_shared_dir_for_deletion "/"
-assert_fail "Suppression de /etc" validate_shared_dir_for_deletion "/etc"
-assert_fail "Suppression de /home" validate_shared_dir_for_deletion "/home"
-assert_fail "Suppression de /home/mainuser" validate_shared_dir_for_deletion "/home/mainuser"
-assert_fail "Suppression de /home/agent" validate_shared_dir_for_deletion "/home/agent"
-assert_fail "Bypass traversal vers /etc via /var/../etc" validate_shared_dir_for_deletion "/var/../etc"
-assert_fail "Bypass traversal vers / via /home/../" validate_shared_dir_for_deletion "/home/../"
-assert_success "Dossier projet légitime /srv/ia-projets" validate_shared_dir_for_deletion "/srv/ia-projets"
-assert_success "Dossier temporaire légitime /srv/test-projects" validate_shared_dir_for_deletion "/srv/test-projects"
+assert_fail "Refus de la racine /" validate_shared_dir "/"
+assert_fail "Refus de /etc" validate_shared_dir "/etc"
+assert_fail "Refus de /home" validate_shared_dir "/home"
+assert_fail "Refus de /home/mainuser" validate_shared_dir "/home/mainuser"
+assert_fail "Refus de /home/agent" validate_shared_dir "/home/agent"
+assert_fail "Bypass traversal vers /etc via /var/../etc" validate_shared_dir "/var/../etc"
+assert_fail "Bypass traversal vers / via /home/../" validate_shared_dir "/home/../"
+for dir in /srv /opt /mnt /tmp // /usr/local /var/lib /etc/ssh /boot/loader /run/user /home/mainuser/Documents; do
+  assert_fail "Refus de $dir" validate_shared_dir "$dir"
+done
+assert_success "Sous-dossier dédié de /opt" validate_shared_dir "/opt/ia-projets"
+assert_success "Dossier projet légitime /srv/ia-projets" validate_shared_dir "/srv/ia-projets"
+assert_success "Dossier temporaire légitime /srv/test-projects" validate_shared_dir "/srv/test-projects"
 
 echo "=== 3. Test POSIX ACL & Umask 0002 ==="
 TEST_DIR="$(mktemp -d)"
@@ -65,7 +69,7 @@ setfacl -d -m "g::rwx,m::rwx" "$TEST_DIR"
   
   # Vérifier que le masque ACL est rw- et non r--
   ACL_OUT="$(getfacl "$TEST_FILE" 2>/dev/null)"
-  if echo "$ACL_OUT" | grep -q "mask::rw-"; then
+  if grep -q "mask::rw-" <<< "$ACL_OUT"; then
     echo "✓ Umask 0002 préserve le masque d'ACL en rw- (droits d'écriture conservés pour le groupe)"
   else
     echo "❌ Le masque d'ACL n'est pas rw- : $ACL_OUT" >&2
@@ -73,18 +77,6 @@ setfacl -d -m "g::rwx,m::rwx" "$TEST_DIR"
   fi
 ) || FAILED=$((FAILED + 1))
 rm -rf "$TEST_DIR"
-
-echo "=== 4. Test de présence du mécanisme de restauration du runtime dans les lanceurs ==="
-# shellcheck disable=SC2016
-assert_success "Restauration du runtime dans setup_prepare_agent_runtime" grep -F -q 'user@$AGENT_UID.service' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh"
-# shellcheck disable=SC2016
-OCCURRENCES="$(grep -F -c 'user@$AGENT_UID.service' "$SCRIPT_DIR/../scripts/lib-agent-ia-env.sh" || true)"
-if [[ "$OCCURRENCES" -ge 5 ]]; then
-  echo "✓ Les 5 points de contrôle du runtime sont configurés ($OCCURRENCES détectés)"
-else
-  echo "❌ Points de contrôle du runtime manquants ($OCCURRENCES détectés, attendu au moins 5)" >&2
-  FAILED=$((FAILED + 1))
-fi
 
 if [[ $FAILED -eq 0 ]]; then
   echo "======================================="

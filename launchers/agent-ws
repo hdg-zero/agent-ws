@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Commande principale : état, diagnostic, terminal dédié et installation.
+set -Eeuo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/agent-ws/common.sh"
+
+usage() {
+  cat <<'EOF_USAGE'
+Usage :
+  agent-ws terminal [commande...]  Ouvre un terminal dans le conteneur
+  agent-ws status [--json]         Affiche l'état de l'environnement
+  agent-ws doctor                  Vérifie l'installation et propose les corrections
+  agent-ws stop [options]          Arrête l'environnement (voir agent-stop --help)
+  agent-ws fix-perms               Rétablit les droits du dossier partagé
+  agent-ws setup [options]         Installe ou met à jour l'environnement
+  agent-ws uninstall [options]     Le désinstalle
+  agent-ws --version               Affiche la version installée
+
+Sans option, setup et uninstall posent leurs questions. Avec options, ils n'en posent aucune.
+La commande courte ai ouvre un shell dans le conteneur depuis le terminal courant.
+EOF_USAGE
+}
+
+# Fenêtre identifiable par sa classe : règles du compositeur, icône et barre des tâches.
+open_terminal() {
+  local options=()
+  load_config
+  find_terminal
+  case "$TERM_CMD" in
+    kitty) options=(--class agent-ws) ;;
+    foot) options=(--app-id agent-ws) ;;
+    alacritty) options=(--class agent-ws -e) ;;
+    gnome-terminal) options=(--) ;;
+    xfce4-terminal) options=(-x) ;;
+    *) options=(-e) ;;
+  esac
+  # Une erreur au démarrage doit rester lisible avant la fermeture de la fenêtre
+  # shellcheck disable=SC2016
+  exec "$TERM_CMD" "${options[@]}" bash -c '
+    ai "$@" && exit
+    status=$?
+    if (( SECONDS < 5 )); then read -r -p "Appuie sur Entrée pour fermer." || true; fi
+    exit "$status"' bash "$@"
+}
+
+run_script() {
+  local name="$1"
+  shift
+  if [[ $# -gt 0 ]]; then name+="-noninteractive"; fi
+  exec "$AGENT_WS_LIB/scripts/$name.sh" "$@"
+}
+
+command="${1:-}"
+if [[ $# -gt 0 ]]; then shift; fi
+case "$command" in
+  terminal) open_terminal "$@" ;;
+  status | doctor) exec python3 -I "$AGENT_WS_LIB/status.py" "$command" "$@" ;;
+  stop) exec agent-stop "$@" ;;
+  fix-perms) exec agent-fix-perms ;;
+  setup) run_script setup-agent-ia-env "$@" ;;
+  uninstall) run_script uninstall-agent-ia-env "$@" ;;
+  --version) echo "agent-ws $(< "$AGENT_WS_LIB/VERSION")" ;;
+  "" | -h | --help) usage ;;
+  *)
+    echo "Commande inconnue : $command" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

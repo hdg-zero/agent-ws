@@ -4,21 +4,27 @@
 [[ -n "${_LIB_AGENT_IA_ENV_LOADED:-}" ]] && return 0
 _LIB_AGENT_IA_ENV_LOADED=1
 
+_AGENT_WS_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# Fichiers annexes : dans lib/ pour un clone, à côté de scripts/ une fois installés
+AGENT_WS_SOURCE="$_AGENT_WS_ROOT/lib"
+if [[ -f "$_AGENT_WS_ROOT/common.sh" ]]; then AGENT_WS_SOURCE="$_AGENT_WS_ROOT"; fi
+# Leur emplacement sur l'hôte, propriété de root. Le paquet Arch est prioritaire sur /usr/local.
+AGENT_WS_PACKAGE_DIR="/usr/lib/agent-ws"
+AGENT_WS_LIB_DIR="/usr/local/lib/agent-ws"
+if [[ -f "$AGENT_WS_PACKAGE_DIR/common.sh" ]]; then AGENT_WS_LIB_DIR="$AGENT_WS_PACKAGE_DIR"; fi
+# Socket Wayland restreint, voir lib/wayland-sandbox.py
+AGENT_WS_RUN_DIR="/run/agent-ws"
+AGENT_WS_LAUNCHERS=(agent-ws agent-ia-enter agent-shell agent-run ai agent-fix-perms agent-stop)
+AGENT_WS_TMPFILES="/etc/tmpfiles.d/agent-ws.conf"
+# Lu après les règles habituelles (wheel) : la dernière règle sudo qui correspond l'emporte
+AGENT_WS_SUDOERS="/etc/sudoers.d/zz-agent-ws"
+
 bold() { printf "\033[1m%s\033[0m\n" "$*" >&2; }
 info() { printf "\n[INFO] %s\n" "$*" >&2; }
 warn() { printf "\n[ATTENTION] %s\n" "$*" >&2; }
 err() { printf "\n[ERREUR] %s\n" "$*" >&2; }
 
-print_agent_ws_banner() {
-  cat >&2 <<'EOF'
-
-███████████▀████████████████████████████████████████████
-██▀▄─██─▄▄▄▄█▄─▄▄─█▄─▀█▄─▄█─▄─▄─█▀▀▀▀▀██▄─█▀▀▀█─▄█─▄▄▄▄█
-██─▀─██─██▄─██─▄█▀██─█▄▀─████─███████████─█─█─█─██▄▄▄▄─█
-▀▄▄▀▄▄▀▄▄▄▄▄▀▄▄▄▄▄▀▄▄▄▀▀▄▄▀▀▄▄▄▀▀▀▀▀▀▀▀▀▀▄▄▄▀▄▄▄▀▀▄▄▄▄▄▀
-
-EOF
-}
+print_agent_ws_banner() { cat "$AGENT_WS_SOURCE/banner.txt" >&2; }
 
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
@@ -45,6 +51,53 @@ validate_path() {
   local label="$1" value="$2"
   if [[ ! "$value" =~ ^/[a-zA-Z0-9/_.-]+$ || "$value" =~ \.\. ]]; then
     err "$label invalide : '$value'. Le chemin doit être absolu, ne pas contenir de '..' et n'utiliser que des caractères sûrs."
+    exit 1
+  fi
+}
+
+# Valide une référence d'image OCI. Elle est écrite dans un fichier lu ensuite par les lanceurs.
+validate_image() {
+  if [[ ! "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9./:@_-]*$ ]]; then
+    err "Image OCI invalide : '$1'."
+    exit 1
+  fi
+}
+
+validate_wayland_mode() {
+  if [[ "$1" != restricted && "$1" != direct ]]; then
+    err "Mode Wayland invalide : '$1'. Valeurs possibles : restricted, direct."
+    exit 1
+  fi
+}
+
+# Valeurs écrites dans une unité systemd, voir systemd.resource-control(5).
+validate_limits() {
+  if [[ ! "$AGENT_CPU_WEIGHT" =~ ^[1-9][0-9]{0,4}$ ]] || (( AGENT_CPU_WEIGHT > 10000 )); then
+    err "Priorité processeur invalide : '$AGENT_CPU_WEIGHT'. Valeur attendue : 1 à 10000, 100 pour une priorité normale."
+    exit 1
+  fi
+  if [[ ! "$AGENT_MEMORY_HIGH" =~ ^([1-9][0-9]?%|100%|[1-9][0-9]*[MGT]|infinity)$ ]]; then
+    err "Plafond mémoire invalide : '$AGENT_MEMORY_HIGH'. Exemples : 75%, 8G, infinity."
+    exit 1
+  fi
+}
+
+validate_setup_values() {
+  validate_identifier "Nom de l'utilisateur principal" "$MAIN_USER"
+  validate_identifier "Nom d'utilisateur IA" "$AGENT_USER"
+  validate_identifier "Nom du groupe partagé" "$SHARED_GROUP"
+  validate_identifier "Nom du Distrobox" "$BOX_NAME"
+  validate_identifier "Terminal graphique préféré" "$PREFERRED_TERMINAL"
+  validate_image "$BOX_IMAGE"
+  validate_wayland_mode "$WAYLAND_MODE"
+  validate_limits
+  validate_shared_dir "$SHARED_DIR"
+}
+
+# À appeler avec "$@" : vérifie que l'option $1 est suivie de sa valeur.
+require_value() {
+  if [[ $# -lt 2 || -z "$2" ]]; then
+    err "L'option $1 attend une valeur."
     exit 1
   fi
 }
@@ -119,9 +172,33 @@ set_default_setup_values() {
   SHARED_DIR="${SHARED_DIR:-/srv/ia-projets}"
   BOX_NAME="${BOX_NAME:-agent-ia}"
   BOX_IMAGE="${BOX_IMAGE:-docker.io/library/archlinux:latest}"
-  WAYLAND_ALIAS="${WAYLAND_ALIAS:-wayland-agent}"
+  WAYLAND_MODE="${WAYLAND_MODE:-restricted}"
   PREFERRED_TERMINAL="${PREFERRED_TERMINAL:-foot}"
+  AGENT_CPU_WEIGHT="${AGENT_CPU_WEIGHT:-50}"
+  AGENT_MEMORY_HIGH="${AGENT_MEMORY_HIGH:-75%}"
   CONFIG_FILE="${CONFIG_FILE:-/etc/agent-ia-env.conf}"
+}
+
+# Reprend les valeurs d'une installation existante, à appeler avant set_default_setup_values.
+# Priorité finale : options, puis variables d'environnement, puis configuration, puis défauts.
+# AGENT_UID et AGENT_RUNTIME sont exclus : ils sont recalculés d'après l'utilisateur IA.
+load_existing_setup_values() {
+  local config_file="${CONFIG_FILE:-/etc/agent-ia-env.conf}" key value
+  [[ -r "$config_file" ]] || return 0
+  for key in MAIN_USER AGENT_USER SHARED_GROUP SHARED_DIR BOX_NAME BOX_IMAGE \
+    WAYLAND_MODE WAYLAND_LEGACY_MOUNT PREFERRED_TERMINAL AGENT_CPU_WEIGHT AGENT_MEMORY_HIGH; do
+    if [[ -n "${!key:-}" ]]; then continue; fi
+    # Sous-shell : le fichier ne modifie aucune autre variable du script
+    # shellcheck disable=SC1090
+    value="$(source "$config_file" >/dev/null && printf "%s" "${!key:-}")"
+    printf -v "$key" "%s" "$value"
+  done
+  # Avant la v2, le socket du compositeur était monté dans le conteneur à sa création
+  if ! grep -q "^WAYLAND_MODE=" "$config_file"; then
+    # shellcheck disable=SC1090
+    WAYLAND_LEGACY_MOUNT="$(WAYLAND_SOURCE_SOCKET=""; source "$config_file" >/dev/null && printf "%s" "$WAYLAND_SOURCE_SOCKET")"
+  fi
+  info "Configuration existante reprise depuis $config_file."
 }
 
 load_config_or_defaults() {
@@ -132,7 +209,6 @@ load_config_or_defaults() {
     source "$config_file"
   else
     set_default_setup_values
-    WAYLAND_SOURCE_SOCKET="${WAYLAND_SOURCE_SOCKET:-}"
     AGENT_UID="${AGENT_UID:-}"
     AGENT_RUNTIME="${AGENT_RUNTIME:-}"
   fi
@@ -140,6 +216,10 @@ load_config_or_defaults() {
 
 write_config_file() {
   local tmp config_file="${1:-${CONFIG_FILE:-/etc/agent-ia-env.conf}}"
+  # L'ancien montage appartient au conteneur enregistré, pas à celui qui le remplace
+  if [[ -r "$config_file" ]] && ! grep -qxF "BOX_NAME=\"$BOX_NAME\"" "$config_file"; then
+    WAYLAND_LEGACY_MOUNT=""
+  fi
   tmp="$(_make_temp)"
   cat > "$tmp" <<EOF_CONF
 # Configuration générée par setup-agent-ia-env.sh
@@ -149,57 +229,33 @@ SHARED_GROUP="$SHARED_GROUP"
 SHARED_DIR="$SHARED_DIR"
 BOX_NAME="$BOX_NAME"
 BOX_IMAGE="$BOX_IMAGE"
-WAYLAND_ALIAS="$WAYLAND_ALIAS"
-WAYLAND_SOURCE_SOCKET="$WAYLAND_SOCKET"
-WAYLAND_AVAILABLE="${WAYLAND_AVAILABLE:-0}"
+WAYLAND_MODE="$WAYLAND_MODE"
+WAYLAND_LEGACY_MOUNT="${WAYLAND_LEGACY_MOUNT:-}"
 AGENT_UID="$AGENT_UID"
 AGENT_RUNTIME="$AGENT_RUNTIME"
 PREFERRED_TERMINAL="${PREFERRED_TERMINAL:-foot}"
+AGENT_CPU_WEIGHT="$AGENT_CPU_WEIGHT"
+AGENT_MEMORY_HIGH="$AGENT_MEMORY_HIGH"
 EOF_CONF
   run_sudo install -m 0644 "$tmp" "$config_file"
   rm -f "$tmp"
 }
 
-validate_wayland_session() {
-  WAYLAND_AVAILABLE=0
-  WAYLAND_SOCKET=""
-  if [[ -z "${XDG_RUNTIME_DIR:-}" || -z "${WAYLAND_DISPLAY:-}" ]]; then
-    warn "XDG_RUNTIME_DIR ou WAYLAND_DISPLAY est vide. Pas de session Wayland active détectée."
-    return 0
-  fi
-
-  if [[ "$WAYLAND_DISPLAY" =~ ^/ ]]; then
-    WAYLAND_SOCKET="$WAYLAND_DISPLAY"
-  else
-    WAYLAND_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-  fi
-
-  if [[ ! -S "$WAYLAND_SOCKET" ]]; then
-    warn "Le socket Wayland n'existe pas ou n'est pas un socket : $WAYLAND_SOCKET. Pas de session Wayland active détectée."
-    WAYLAND_SOCKET=""
-    return 0
-  fi
-
-  WAYLAND_AVAILABLE=1
-}
-
 run_as_agent() {
+  local agent_home
+  agent_home="$(getent passwd "$AGENT_USER" | cut -d: -f6)"
   sudo -H -u "$AGENT_USER" env \
     XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-    WAYLAND_DISPLAY="${WAYLAND_ALIAS:-${WAYLAND_DISPLAY:-}}" \
-    XDG_SESSION_TYPE=wayland \
-    HOME="/home/$AGENT_USER" \
+    HOME="$agent_home" \
     USER="$AGENT_USER" \
     LOGNAME="$AGENT_USER" \
     SHELL=/bin/bash \
     "$@"
 }
 
-run_box_command_logged() {
-  local box_name="$1"
-  local log_file="$2"
-  shift 2
-  run_as_agent distrobox enter --no-workdir "$box_name" -- "$@" >"$log_file" 2>&1
+print_legacy_box_notice() {
+  if [[ -z "${WAYLAND_LEGACY_MOUNT:-}" ]]; then return 0; fi
+  info "Le conteneur $BOX_NAME monte encore le socket Wayland principal (création antérieure à la v2). Il fonctionne, sans accès à ce socket. Pour retirer le montage, voir docs/fr/mise-a-jour.md."
 }
 
 print_setup_summary() {
@@ -211,52 +267,105 @@ Groupe partagé       : $SHARED_GROUP
 Dossier partagé      : $SHARED_DIR
 Distrobox            : $BOX_NAME
 Image                : $BOX_IMAGE
-Socket Wayland hôte  : $WAYLAND_SOCKET
-Alias dans conteneur : $WAYLAND_ALIAS
+Mode Wayland         : $WAYLAND_MODE
 Terminal préféré     : $PREFERRED_TERMINAL
+Limites de l'agent   : priorité processeur $AGENT_CPU_WEIGHT, mémoire $AGENT_MEMORY_HIGH
 EOF_SUM
 }
 
-# Valide qu'un dossier partagé n'est pas un répertoire système critique ou utilisateur avant suppression.
-validate_shared_dir_for_deletion() {
-  local value="$1"
+# Refuse un dossier partagé dont la modification ou la suppression récursive toucherait le système
+# ou un home. Utilisé à l'installation comme à la désinstallation.
+validate_shared_dir() {
+  local value="$1" canon path home
   validate_path "Dossier partagé" "$value"
+  canon="$(realpath -m -- "$value")"
 
-  local canon
-  canon="$(realpath -m "$value" 2>/dev/null || printf "%s" "$value")"
-  local blacklisted=( "/" "/home" "/usr" "/var" "/etc" "/bin" "/lib" "/boot" "/root" "/sys" "/proc" "/dev" "/run" )
-
-  if [[ -n "${MAIN_USER:-}" ]]; then
-    local main_home
-    main_home="$(getent passwd "$MAIN_USER" 2>/dev/null | cut -d: -f6)"
-    [[ -z "$main_home" ]] && main_home="/home/$MAIN_USER"
-    blacklisted+=( "$main_home" "/home/$MAIN_USER" )
-  fi
-  if [[ -n "${AGENT_USER:-}" ]]; then
-    local agent_home
-    agent_home="$(getent passwd "$AGENT_USER" 2>/dev/null | cut -d: -f6)"
-    [[ -z "$agent_home" ]] && agent_home="/home/$AGENT_USER"
-    blacklisted+=( "$agent_home" "/home/$AGENT_USER" )
-  fi
-
-  for path in "${blacklisted[@]}"; do
-    local canon_bl
-    canon_bl="$(realpath -m "$path" 2>/dev/null || printf "%s" "$path")"
-    if [[ "$canon" == "$canon_bl" ]]; then
-      err "Suppression interdite pour le répertoire système critique ou utilisateur : $value"
+  # Dossiers communs : interdits eux-mêmes, mais un sous-dossier dédié est accepté
+  for path in / /home /media /mnt /opt /srv /tmp; do
+    if [[ "$canon" == "$path" ]]; then
+      err "Dossier partagé refusé : '$value' est un dossier commun du système. Choisis un sous-dossier dédié, par exemple /srv/ia-projets."
       exit 1
     fi
   done
+
+  # Dossiers système : interdits avec tout leur contenu
+  for path in /bin /boot /dev /efi /etc /lib /lib64 /proc /root /run /sbin /sys /usr /var; do
+    if [[ "$canon/" == "$path/"* ]]; then
+      err "Dossier partagé refusé : '$value' appartient au système ($path)."
+      exit 1
+    fi
+  done
+
+  # Homes de tous les comptes, y compris ceux des services (/srv/http) : ni dedans, ni au-dessus
+  while IFS= read -r home; do
+    [[ "$home" == /?* ]] || continue
+    home="$(realpath -m -- "$home")"
+    if [[ "$canon/" == "$home/"* || "$home/" == "$canon/"* ]]; then
+      err "Dossier partagé refusé : '$value' recouvre le home d'un compte ($home)."
+      exit 1
+    fi
+  done < <(getent passwd | cut -d: -f6 | sort -u
+    printf "%s\n" "/home/${MAIN_USER:-root}" "/home/${AGENT_USER:-root}")
+}
+
+# Une suppression sans confirmation n'est permise que pour le dossier enregistré à l'installation.
+validate_shared_dir_is_configured() {
+  local value="$1" config_file="${CONFIG_FILE:-/etc/agent-ia-env.conf}" configured=""
+  if [[ -r "$config_file" ]]; then
+    # shellcheck disable=SC1090
+    configured="$(SHARED_DIR=""; source "$config_file" >/dev/null && printf "%s" "$SHARED_DIR")"
+  fi
+  if [[ -z "$configured" || "$(realpath -m -- "$value")" != "$(realpath -m -- "$configured")" ]]; then
+    err "Suppression refusée : '$value' n'est pas le dossier partagé enregistré dans $config_file. Supprime-le à la main si c'est voulu."
+    exit 1
+  fi
 }
 
 # --- FONCTIONS DE CONFIGURATION (SETUP) PARTAGÉES (DRY) ---
 
+# Les arguments éventuels (--noconfirm) sont transmis à pacman.
 setup_install_host_packages() {
   if ! command_exists pacman; then
     err "pacman introuvable. Ce script est prévu pour Arch Linux."
     exit 1
   fi
-  run_sudo pacman -S --needed podman distrobox acl fuse-overlayfs slirp4netns passt
+  run_sudo pacman -S --needed "$@" podman distrobox acl fuse-overlayfs slirp4netns passt python
+}
+
+# Complète les profils shell de l'utilisateur IA (umask 0002 et portail GTK).
+# Tout est lu et écrit sous l'identité de l'agent, jamais en root : son home (0700) est illisible
+# pour l'utilisateur principal, et l'agent pourrait y placer un lien symbolique vers un fichier système.
+setup_configure_agent_profiles() {
+  local agent_home portal_block
+  agent_home="$(getent passwd "$AGENT_USER" 2>/dev/null | cut -d: -f6)"
+  [[ -z "$agent_home" ]] && agent_home="/home/$AGENT_USER"
+
+  portal_block="$(< "$AGENT_WS_SOURCE/start-portal.sh")"
+
+  # shellcheck disable=SC2016
+  if ! run_sudo -H -u "$AGENT_USER" env HOME="$agent_home" bash -c '
+    cd "$HOME" || exit 1
+    umask 0022
+    status=0
+
+    # Ajoute le bloc $3 au fichier $1 si le motif $2 en est absent
+    append_once() {
+      if grep -qF -- "$2" "$1" 2>/dev/null; then return 0; fi
+      # Terminer la dernière ligne si nécessaire
+      if [[ -s "$1" && -n "$(tail -c 1 -- "$1")" ]]; then echo >> "$1" || return 1; fi
+      printf "%s\n" "$3" >> "$1"
+    }
+
+    for file in .bashrc .profile .bash_profile; do
+      append_once "$file" "umask 0002" "umask 0002" || status=1
+    done
+    for file in .bashrc .bash_profile; do
+      append_once "$file" "xdg-desktop-portal-gtk" "$1" || status=1
+    done
+    exit "$status"
+  ' bash "$portal_block"; then
+    warn "Certains profils de $AGENT_USER n'ont pas pu être complétés dans $agent_home."
+  fi
 }
 
 setup_ensure_agent_user() {
@@ -267,27 +376,32 @@ setup_ensure_agent_user() {
     run_sudo passwd -l "$AGENT_USER" || true
   fi
 
-  # Configuration de l'umask 0002 pour l'utilisateur IA afin de garantir les droits d'écriture de groupe
-  local agent_home
-  agent_home="$(getent passwd "$AGENT_USER" 2>/dev/null | cut -d: -f6)"
-  [[ -z "$agent_home" ]] && agent_home="/home/$AGENT_USER"
-  if [[ -d "$agent_home" ]]; then
-    for profile_file in "$agent_home/.bashrc" "$agent_home/.profile" "$agent_home/.bash_profile"; do
-      if [[ -f "$profile_file" ]]; then
-        if ! grep -q "umask 0002" "$profile_file"; then
-          run_sudo sh -c "echo 'umask 0002' >> '$profile_file'"
-        fi
-      else
-        run_sudo sh -c "echo 'umask 0002' > '$profile_file'"
-        run_sudo chown "$AGENT_USER:$AGENT_USER" "$profile_file"
-      fi
-    done
-  fi
+  # Requis par run_as_agent ci-dessous, avant l'étape qui prépare le runtime
+  AGENT_UID="$(id -u "$AGENT_USER")"
+  AGENT_RUNTIME="/run/user/$AGENT_UID"
 
-  # Configuration de Git côté agent pour partager l'écriture sur les dépôts
-  if command_exists git; then
-    run_as_agent git config --global core.sharedRepository group 2>/dev/null || true
+  setup_configure_agent_profiles
+
+  setup_configure_git_sharing
+}
+
+# Dépôts partagés : écriture de groupe dans .git. Le réglage est global pour l'agent, dont tout le
+# travail est partagé, mais limité au dossier partagé pour l'utilisateur principal.
+setup_configure_git_sharing() {
+  command_exists git || return 0
+  run_as_agent git config --global core.sharedRepository group \
+    || warn "core.sharedRepository n'a pas pu être configuré pour $AGENT_USER."
+
+  if [[ "$AGENT_WS_LIB_DIR" != "$AGENT_WS_PACKAGE_DIR" && ! "$AGENT_WS_SOURCE" -ef "$AGENT_WS_LIB_DIR" ]]; then
+    run_sudo install -D -m 0644 "$AGENT_WS_SOURCE/git-shared.conf" "$AGENT_WS_LIB_DIR/git-shared.conf"
   fi
+  configure_main_git
+}
+
+configure_main_git() {
+  run_sudo -H -u "$MAIN_USER" git config --global \
+    "includeIf.gitdir:${SHARED_DIR%/}/.path" "$AGENT_WS_LIB_DIR/git-shared.conf" \
+    || warn "Le partage Git n'a pas pu être configuré pour $MAIN_USER."
 }
 
 setup_setup_shared_dir() {
@@ -300,12 +414,9 @@ setup_setup_shared_dir() {
   run_sudo usermod -aG "$SHARED_GROUP" "$MAIN_USER"
   run_sudo usermod -aG "$SHARED_GROUP" "$AGENT_USER"
   run_sudo mkdir -p "$SHARED_DIR"
-  run_sudo chown -R root:"$SHARED_GROUP" "$SHARED_DIR"
-  run_sudo chmod 2770 "$SHARED_DIR"
-  run_sudo find "$SHARED_DIR" -type d -exec chmod 2770 {} + 2>/dev/null || true
-  run_sudo chmod -R g+rwX "$SHARED_DIR" 2>/dev/null || true
-  run_sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
-  run_sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
+  if ! run_sudo python3 -I "$AGENT_WS_SOURCE/fix-shared-perms.py" "$SHARED_DIR" "$SHARED_GROUP"; then
+    warn "Certaines permissions de $SHARED_DIR n'ont pas pu être corrigées (voir ci-dessus)."
+  fi
 }
 
 setup_protect_main_home() {
@@ -359,18 +470,13 @@ setup_prepare_agent_runtime() {
   fi
 }
 
-setup_apply_wayland_acl() {
-  if [[ "${WAYLAND_AVAILABLE:-0}" -eq 1 && -n "${WAYLAND_SOCKET:-}" ]]; then
-    run_sudo setfacl -m "u:$AGENT_USER:x,m::x" "$XDG_RUNTIME_DIR"
-    run_sudo setfacl -m "u:$AGENT_USER:rw,m::rwx" "$WAYLAND_SOCKET"
-  else
-    info "Étape ignorée : ACL Wayland (Pas de session Wayland active)."
-  fi
+agent_box_exists() {
+  grep -qE "(^|[[:space:]])$BOX_NAME($|[[:space:]])" <<< "$(run_as_agent distrobox list 2>/dev/null)"
 }
 
 setup_create_distrobox() {
   local recreate="${1:-0}"
-  if run_as_agent distrobox list 2>/dev/null | grep -qE "(^|[[:space:]])$BOX_NAME($|[[:space:]])"; then
+  if agent_box_exists; then
     if [[ "$recreate" -eq 1 ]]; then
       info "Suppression du Distrobox existant $BOX_NAME..."
       run_as_agent distrobox rm -f -Y "$BOX_NAME"
@@ -380,514 +486,87 @@ setup_create_distrobox() {
     fi
   fi
 
-  if [[ "${WAYLAND_AVAILABLE:-0}" -eq 1 && -n "${WAYLAND_SOCKET:-}" ]]; then
-    run_as_agent distrobox create --yes --name "$BOX_NAME" \
-      --image "$BOX_IMAGE" \
-      --volume "$SHARED_DIR:/Projets:rw" \
-      --volume "$WAYLAND_SOCKET:$AGENT_RUNTIME/$WAYLAND_ALIAS"
-  else
-    run_as_agent distrobox create --yes --name "$BOX_NAME" \
-      --image "$BOX_IMAGE" \
-      --volume "$SHARED_DIR:/Projets:rw"
+  run_as_agent distrobox create --yes --name "$BOX_NAME" \
+    --image "$BOX_IMAGE" \
+    --volume "$SHARED_DIR:/Projets:rw" \
+    --init-hooks "echo 'umask 0002' > /etc/profile.d/00-agent-umask.sh"
+
+  # Le nouveau conteneur ne monte plus le socket du compositeur
+  if [[ -n "${WAYLAND_LEGACY_MOUNT:-}" ]]; then
+    WAYLAND_LEGACY_MOUNT=""
+    write_config_file
   fi
 }
 
-# Alias de rétrocompatibilité pour les scripts
-step_install_host_packages() { setup_install_host_packages; }
-step_ensure_agent_user() { setup_ensure_agent_user; }
-step_setup_shared_dir() { setup_setup_shared_dir; }
-step_protect_main_home() { setup_protect_main_home; }
-step_ensure_subids() { setup_ensure_subids; }
-ensure_agent_subids() { setup_ensure_subids; }
-step_prepare_agent_runtime() { setup_prepare_agent_runtime; }
-wait_for_agent_runtime() { setup_prepare_agent_runtime; }
-step_apply_wayland_acl() { setup_apply_wayland_acl; }
-step_create_distrobox() { setup_create_distrobox "$@"; }
-
-write_launchers() {
+# Écrit l'entrée standard dans un fichier de l'hôte, propriété de root. Usage : ... <chemin> <droits>
+install_host_file() {
   local tmp
-
-  # 1. agent-ia-enter
   tmp="$(_make_temp)"
-  cat > "$tmp" <<'EOF_LAUNCHER'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-
-if [[ -t 2 ]]; then
-  cat >&2 <<'EOF_BANNER'
-
-███████████▀████████████████████████████████████████████
-██▀▄─██─▄▄▄▄█▄─▄▄─█▄─▀█▄─▄█─▄─▄─█▀▀▀▀▀██▄─█▀▀▀█─▄█─▄▄▄▄█
-██─▀─██─██▄─██─▄█▀██─█▄▀─████─███████████─█─█─█─██▄▄▄▄─█
-▀▄▄▀▄▄▀▄▄▄▄▄▀▄▄▄▄▄▀▄▄▄▀▀▄▄▀▀▄▄▄▀▀▀▀▀▀▀▀▀▀▄▄▄▀▄▄▄▀▀▄▄▄▄▄▀
-
-EOF_BANNER
-fi
-
-CONFIG_FILE="/etc/agent-ia-env.conf"
-if [[ ! -r "$CONFIG_FILE" ]]; then
-  echo "Configuration introuvable : $CONFIG_FILE" >&2
-  exit 1
-fi
-
-# shellcheck disable=SC1090
-source "$CONFIG_FILE"
-
-: "${AGENT_USER:?AGENT_USER manquant dans $CONFIG_FILE}"
-AGENT_UID="${AGENT_UID:-$(id -u "$AGENT_USER" 2>/dev/null || echo "1001")}"
-AGENT_RUNTIME="${AGENT_RUNTIME:-/run/user/$AGENT_UID}"
-: "${BOX_NAME:?BOX_NAME manquant dans $CONFIG_FILE}"
-: "${WAYLAND_ALIAS:=wayland-agent}"
-
-# S'assurer que le runtime utilisateur existe et est actif (recréé si arrêté par agent-stop)
-if [[ ! -d "$AGENT_RUNTIME" ]] || ( [[ -d /run/systemd/system ]] && ! systemctl is-active --quiet "user@$AGENT_UID.service" ); then
-  if [[ -d /run/systemd/system ]]; then
-    sudo loginctl enable-linger "$AGENT_USER" 2>/dev/null || true
-    sudo systemctl start "user@$AGENT_UID.service" 2>/dev/null || true
-    _tries=0
-    while [[ ! -d "$AGENT_RUNTIME" ]] && (( _tries < 30 )); do
-      sleep 0.1
-      _tries=$((_tries + 1))
-    done
-  fi
-  if [[ ! -d "$AGENT_RUNTIME" ]]; then
-    sudo install -d -m 0700 -o "$AGENT_USER" -g "$AGENT_USER" "$AGENT_RUNTIME" 2>/dev/null || true
-  fi
-fi
-
-WAYLAND_SOCKET=""
-if [[ -n "${XDG_RUNTIME_DIR:-}" && -n "${WAYLAND_DISPLAY:-}" ]]; then
-  if [[ "$WAYLAND_DISPLAY" =~ ^/ ]]; then
-    WAYLAND_SOCKET="$WAYLAND_DISPLAY"
-  else
-    WAYLAND_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-  fi
-  if [[ ! -S "$WAYLAND_SOCKET" ]]; then
-    WAYLAND_SOCKET=""
-  fi
-fi
-
-# Changer de répertoire si l'utilisateur IA n'a pas les droits de lecture/exécution sur le répertoire courant
-if ! sudo -u "$AGENT_USER" test -x "$PWD" -a -r "$PWD" 2>/dev/null; then
-  cd "${SHARED_DIR:-/}" 2>/dev/null || cd /
-fi
-
-umask 0002
-
-if [[ -n "$WAYLAND_SOCKET" ]]; then
-  sudo setfacl -m "u:$AGENT_USER:x,m::x" "$XDG_RUNTIME_DIR" 2>/dev/null || true
-  sudo setfacl -m "u:$AGENT_USER:rw,m::rwx" "$WAYLAND_SOCKET" 2>/dev/null || true
-
-  exec sudo -H -u "$AGENT_USER" env \
-    XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-    WAYLAND_DISPLAY="$WAYLAND_ALIAS" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
-    XDG_SESSION_TYPE=wayland \
-    ELECTRON_OZONE_PLATFORM_HINT=wayland \
-    MOZ_ENABLE_WAYLAND=1 \
-    GDK_BACKEND=wayland \
-    QT_QPA_PLATFORM=wayland \
-    DISPLAY= \
-    HOME="/home/$AGENT_USER" \
-    USER="$AGENT_USER" \
-    LOGNAME="$AGENT_USER" \
-    SHELL=/bin/bash \
-    distrobox enter "$BOX_NAME" "$@"
-else
-  exec sudo -H -u "$AGENT_USER" env \
-    XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
-    HOME="/home/$AGENT_USER" \
-    USER="$AGENT_USER" \
-    LOGNAME="$AGENT_USER" \
-    SHELL=/bin/bash \
-    distrobox enter "$BOX_NAME" "$@"
-fi
-EOF_LAUNCHER
-  run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-ia-enter
+  cat > "$tmp"
+  run_sudo install -D -m "$2" "$tmp" "$1"
   rm -f "$tmp"
-
-  # 2. agent-shell
-  tmp="$(_make_temp)"
-  cat > "$tmp" <<'EOF_SHELL'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-
-if [[ -t 2 ]]; then
-  cat >&2 <<'EOF_BANNER'
-
-███████████▀████████████████████████████████████████████
-██▀▄─██─▄▄▄▄█▄─▄▄─█▄─▀█▄─▄█─▄─▄─█▀▀▀▀▀██▄─█▀▀▀█─▄█─▄▄▄▄█
-██─▀─██─██▄─██─▄█▀██─█▄▀─████─███████████─█─█─█─██▄▄▄▄─█
-▀▄▄▀▄▄▀▄▄▄▄▄▀▄▄▄▄▄▀▄▄▄▀▀▄▄▀▀▄▄▄▀▀▀▀▀▀▀▀▀▀▄▄▄▀▄▄▄▀▀▄▄▄▄▄▀
-
-EOF_BANNER
-fi
-
-CONFIG_FILE="/etc/agent-ia-env.conf"
-if [[ ! -r "$CONFIG_FILE" ]]; then
-  echo "Configuration introuvable : $CONFIG_FILE" >&2
-  exit 1
-fi
-
-# shellcheck disable=SC1090
-source "$CONFIG_FILE"
-
-: "${AGENT_USER:?AGENT_USER manquant dans $CONFIG_FILE}"
-AGENT_UID="${AGENT_UID:-$(id -u "$AGENT_USER" 2>/dev/null || echo "1001")}"
-AGENT_RUNTIME="${AGENT_RUNTIME:-/run/user/$AGENT_UID}"
-
-# S'assurer que le runtime utilisateur existe et est actif (recréé si arrêté par agent-stop)
-if [[ ! -d "$AGENT_RUNTIME" ]] || ( [[ -d /run/systemd/system ]] && ! systemctl is-active --quiet "user@$AGENT_UID.service" ); then
-  if [[ -d /run/systemd/system ]]; then
-    sudo loginctl enable-linger "$AGENT_USER" 2>/dev/null || true
-    sudo systemctl start "user@$AGENT_UID.service" 2>/dev/null || true
-    _tries=0
-    while [[ ! -d "$AGENT_RUNTIME" ]] && (( _tries < 30 )); do
-      sleep 0.1
-      _tries=$((_tries + 1))
-    done
-  fi
-  if [[ ! -d "$AGENT_RUNTIME" ]]; then
-    sudo install -d -m 0700 -o "$AGENT_USER" -g "$AGENT_USER" "$AGENT_RUNTIME" 2>/dev/null || true
-  fi
-fi
-
-if [[ -z "${XDG_RUNTIME_DIR:-}" || -z "${WAYLAND_DISPLAY:-}" ]]; then
-  echo "Ce lanceur requiert une session Wayland active pour ouvrir un terminal graphique." >&2
-  exit 1
-fi
-
-if [[ "$WAYLAND_DISPLAY" =~ ^/ ]]; then
-  CURRENT_SOCKET="$WAYLAND_DISPLAY"
-else
-  CURRENT_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-fi
-
-if [[ ! -S "$CURRENT_SOCKET" ]]; then
-  echo "Socket Wayland introuvable : $CURRENT_SOCKET" >&2
-  exit 1
-fi
-
-# Changer de répertoire si l'utilisateur IA n'a pas les droits de lecture/exécution sur le répertoire courant
-if ! sudo -u "$AGENT_USER" test -x "$PWD" -a -r "$PWD" 2>/dev/null; then
-  cd "${SHARED_DIR:-/}" 2>/dev/null || cd /
-fi
-
-sudo setfacl -m "u:$AGENT_USER:x,m::x" "$XDG_RUNTIME_DIR" 2>/dev/null || true
-sudo setfacl -m "u:$AGENT_USER:rw,m::rwx" "$CURRENT_SOCKET" 2>/dev/null || true
-
-# Choix du terminal avec fallback
-TERM_CMD=""
-TERM_ARGS=()
-
-if [[ -n "${PREFERRED_TERMINAL:-}" ]]; then
-  if command -v "$PREFERRED_TERMINAL" >/dev/null 2>&1; then
-    TERM_CMD="$PREFERRED_TERMINAL"
-    case "$TERM_CMD" in
-      kitty) TERM_ARGS=("--directory" "/home/$AGENT_USER") ;;
-      konsole) TERM_ARGS=("--workdir" "/home/$AGENT_USER") ;;
-      *) TERM_ARGS=("--working-directory" "/home/$AGENT_USER") ;;
-    esac
-  fi
-fi
-
-if [[ -z "$TERM_CMD" ]]; then
-  # Recherche automatique des terminaux courants
-  if command -v foot >/dev/null 2>&1; then
-    TERM_CMD="foot"
-    TERM_ARGS=("--working-directory" "/home/$AGENT_USER")
-  elif command -v alacritty >/dev/null 2>&1; then
-    TERM_CMD="alacritty"
-    TERM_ARGS=("--working-directory" "/home/$AGENT_USER")
-  elif command -v kitty >/dev/null 2>&1; then
-    TERM_CMD="kitty"
-    TERM_ARGS=("--directory" "/home/$AGENT_USER")
-  elif command -v gnome-terminal >/dev/null 2>&1; then
-    TERM_CMD="gnome-terminal"
-    TERM_ARGS=("--working-directory" "/home/$AGENT_USER")
-  elif command -v konsole >/dev/null 2>&1; then
-    TERM_CMD="konsole"
-    TERM_ARGS=("--workdir" "/home/$AGENT_USER")
-  elif command -v xfce4-terminal >/dev/null 2>&1; then
-    TERM_CMD="xfce4-terminal"
-    TERM_ARGS=("--working-directory" "/home/$AGENT_USER")
-  else
-    echo "Aucun terminal graphique compatible trouvé (foot, alacritty, kitty, gnome-terminal, konsole, xfce4-terminal)." >&2
-    exit 1
-  fi
-fi
-
-umask 0002
-
-exec sudo -H -u "$AGENT_USER" env \
-  XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-  WAYLAND_DISPLAY="$CURRENT_SOCKET" \
-  DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
-  XDG_SESSION_TYPE=wayland \
-  HOME="/home/$AGENT_USER" \
-  USER="$AGENT_USER" \
-  LOGNAME="$AGENT_USER" \
-  SHELL=/bin/bash \
-  "$TERM_CMD" "${TERM_ARGS[@]}" "$@"
-EOF_SHELL
-  run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-shell
-  rm -f "$tmp"
-
-  # 3. agent-run
-  tmp="$(_make_temp)"
-  cat > "$tmp" <<'EOF_RUN'
-#!/usr/bin/env bash
-set -euo pipefail
-
-if [ $# -eq 0 ]; then
-  echo "Usage: agent-run <commande> [arguments...]" >&2
-  exit 1
-fi
-
-if [[ -t 2 ]]; then
-  cat >&2 <<'EOF_BANNER'
-
-███████████▀████████████████████████████████████████████
-██▀▄─██─▄▄▄▄█▄─▄▄─█▄─▀█▄─▄█─▄─▄─█▀▀▀▀▀██▄─█▀▀▀█─▄█─▄▄▄▄█
-██─▀─██─██▄─██─▄█▀██─█▄▀─████─███████████─█─█─█─██▄▄▄▄─█
-▀▄▄▀▄▄▀▄▄▄▄▄▀▄▄▄▄▄▀▄▄▄▀▀▄▄▀▀▄▄▄▀▀▀▀▀▀▀▀▀▀▄▄▄▀▄▄▄▀▀▄▄▄▄▄▀
-
-EOF_BANNER
-fi
-
-CONFIG_FILE="/etc/agent-ia-env.conf"
-AGENT_USER="agent"
-MAIN_USER="${SUDO_USER:-${USER:-$(id -un)}}"
-if [[ -r "$CONFIG_FILE" ]]; then
-  # shellcheck disable=SC1090
-  source "$CONFIG_FILE"
-fi
-
-MAIN_UID="$(id -u "$MAIN_USER" 2>/dev/null || id -u)"
-AGENT_UID="$(id -u "$AGENT_USER" 2>/dev/null || echo "1001")"
-AGENT_RUNTIME="${AGENT_RUNTIME:-/run/user/$AGENT_UID}"
-
-# S'assurer que le runtime utilisateur existe et est actif (recréé si arrêté par agent-stop)
-if [[ ! -d "$AGENT_RUNTIME" ]] || ( [[ -d /run/systemd/system ]] && ! systemctl is-active --quiet "user@$AGENT_UID.service" ); then
-  if [[ -d /run/systemd/system ]]; then
-    sudo loginctl enable-linger "$AGENT_USER" 2>/dev/null || true
-    sudo systemctl start "user@$AGENT_UID.service" 2>/dev/null || true
-    _tries=0
-    while [[ ! -d "$AGENT_RUNTIME" ]] && (( _tries < 30 )); do
-      sleep 0.1
-      _tries=$((_tries + 1))
-    done
-  fi
-  if [[ ! -d "$AGENT_RUNTIME" ]]; then
-    sudo install -d -m 0700 -o "$AGENT_USER" -g "$AGENT_USER" "$AGENT_RUNTIME" 2>/dev/null || true
-  fi
-fi
-
-WAYLAND_SOCKET=""
-if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-  if [[ "$WAYLAND_DISPLAY" =~ ^/ ]]; then
-    WAYLAND_SOCKET="$WAYLAND_DISPLAY"
-  elif [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
-    WAYLAND_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-  else
-    WAYLAND_SOCKET="/run/user/$MAIN_UID/$WAYLAND_DISPLAY"
-  fi
-  if [[ ! -S "$WAYLAND_SOCKET" ]]; then
-    WAYLAND_SOCKET=""
-  fi
-fi
-
-# Changer de répertoire si l'utilisateur IA n'a pas les droits de lecture/exécution sur le répertoire courant
-if ! sudo -u "$AGENT_USER" test -x "$PWD" -a -r "$PWD" 2>/dev/null; then
-  cd "${SHARED_DIR:-/}" 2>/dev/null || cd /
-fi
-
-umask 0002
-
-if [[ -n "$WAYLAND_SOCKET" ]]; then
-  sudo setfacl -m "u:$AGENT_USER:x,m::x" "$(dirname "$WAYLAND_SOCKET")" 2>/dev/null || true
-  sudo setfacl -m "u:$AGENT_USER:rw,m::rwx" "$WAYLAND_SOCKET" 2>/dev/null || true
-
-  exec sudo -H -u "$AGENT_USER" env \
-    XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-    WAYLAND_DISPLAY="$WAYLAND_SOCKET" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
-    XDG_SESSION_TYPE=wayland \
-    ELECTRON_OZONE_PLATFORM_HINT=wayland \
-    MOZ_ENABLE_WAYLAND=1 \
-    GDK_BACKEND=wayland \
-    QT_QPA_PLATFORM=wayland \
-    DISPLAY= \
-    HOME="/home/$AGENT_USER" \
-    USER="$AGENT_USER" \
-    LOGNAME="$AGENT_USER" \
-    SHELL=/bin/bash \
-    bash -lc 'umask 0002; exec "$@"' bash "$@"
-else
-  exec sudo -H -u "$AGENT_USER" env \
-    XDG_RUNTIME_DIR="$AGENT_RUNTIME" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=$AGENT_RUNTIME/bus" \
-    HOME="/home/$AGENT_USER" \
-    USER="$AGENT_USER" \
-    LOGNAME="$AGENT_USER" \
-    SHELL=/bin/bash \
-    bash -lc 'umask 0002; exec "$@"' bash "$@"
-fi
-EOF_RUN
-  run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-run
-  rm -f "$tmp"
-
-  # 4. ai
-  tmp="$(_make_temp)"
-  cat > "$tmp" <<'EOF_AI'
-#!/usr/bin/env bash
-set -euo pipefail
-
-if [ $# -eq 0 ]; then
-  exec agent-ia-enter --no-workdir
-elif [ "$1" = "--fix-perms" ]; then
-  exec agent-fix-perms
-elif [ "$1" = "--bg" ]; then
-  shift
-  if [ $# -eq 0 ]; then
-    echo "Erreur : aucune commande spécifiée après --bg" >&2
-    exit 1
-  fi
-  agent-ia-enter --no-workdir -- "$@" >/dev/null 2>&1 &
-  disown
-else
-  exec agent-ia-enter --no-workdir -- "$@"
-fi
-EOF_AI
-  run_sudo install -m 0755 "$tmp" /usr/local/bin/ai
-  rm -f "$tmp"
-
-  # 5. agent-fix-perms
-  tmp="$(_make_temp)"
-  cat > "$tmp" <<'EOF_FIXPERMS'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-
-CONFIG_FILE="/etc/agent-ia-env.conf"
-if [[ -r "$CONFIG_FILE" ]]; then
-  # shellcheck disable=SC1090
-  source "$CONFIG_FILE"
-fi
-
-: "${SHARED_DIR:=/srv/ia-projets}"
-: "${SHARED_GROUP:=iawork}"
-
-if [[ ! -d "$SHARED_DIR" ]]; then
-  echo "Erreur : le dossier partagé '$SHARED_DIR' n'existe pas." >&2
-  exit 1
-fi
-
-echo "Correction des permissions sur '$SHARED_DIR' pour le groupe '$SHARED_GROUP'..."
-sudo chown -R root:"$SHARED_GROUP" "$SHARED_DIR"
-sudo chmod 2770 "$SHARED_DIR"
-sudo find "$SHARED_DIR" -type d -exec chmod 2770 {} + 2>/dev/null || true
-sudo chmod -R g+rwX "$SHARED_DIR" 2>/dev/null || true
-sudo setfacl -R -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
-sudo setfacl -R -d -m "g:$SHARED_GROUP:rwx,m::rwx" "$SHARED_DIR"
-echo "✓ Permissions d'écriture du groupe '$SHARED_GROUP' restaurées avec succès sur '$SHARED_DIR'."
-EOF_FIXPERMS
-  run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-fix-perms
-  rm -f "$tmp"
-
-  # 6. agent-stop
-  tmp="$(_make_temp)"
-  cat > "$tmp" <<'EOF_STOP'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-
-if [[ -t 2 ]]; then
-  cat >&2 <<'EOF_BANNER'
-
-███████████▀████████████████████████████████████████████
-██▀▄─██─▄▄▄▄█▄─▄▄─█▄─▀█▄─▄█─▄─▄─█▀▀▀▀▀██▄─█▀▀▀█─▄█─▄▄▄▄█
-██─▀─██─██▄─██─▄█▀██─█▄▀─████─███████████─█─█─█─██▄▄▄▄─█
-▀▄▄▀▄▄▀▄▄▄▄▄▀▄▄▄▄▄▀▄▄▄▀▀▄▄▀▀▄▄▄▀▀▀▀▀▀▀▀▀▀▄▄▄▀▄▄▄▀▀▄▄▄▄▄▀
-
-EOF_BANNER
-fi
-
-usage() {
-  cat <<'EOF_USAGE'
-Usage: agent-stop [options]
-
-Arrête le conteneur Distrobox, les processus et la session de l'utilisateur IA.
-
-Options:
-  --box-only       Arrête uniquement le conteneur Distrobox
-  --session-only   Ferme uniquement les processus et la session utilisateur systemd
-  --fix-perms      Corrige les permissions du dossier partagé avant arrêt
-  -h, --help       Affiche cette aide
-EOF_USAGE
 }
 
-BOX_ONLY=0
-SESSION_ONLY=0
-FIX_PERMS=0
+reload_systemd() {
+  if [[ -d /run/systemd/system ]]; then run_sudo systemctl daemon-reload || true; fi
+}
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --box-only) BOX_ONLY=1; shift ;;
-    --session-only) SESSION_ONLY=1; shift ;;
-    --fix-perms) FIX_PERMS=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "Option inconnue : $1" >&2; usage; exit 1 ;;
-  esac
-done
+# Dossier du socket restreint et limites de l'agent. Ils sont prêts dès le démarrage : les lanceurs
+# n'ont ensuite plus besoin de root, seulement de devenir l'utilisateur IA.
+setup_configure_host() {
+  install_host_file "$AGENT_WS_TMPFILES" 0644 <<EOF_TMPFILES
+# Installé par agent-ws : dossier du socket Wayland restreint
+d $AGENT_WS_RUN_DIR 2750 $MAIN_USER $AGENT_USER -
+EOF_TMPFILES
+  run_sudo systemd-tmpfiles --create "$AGENT_WS_TMPFILES" \
+    || warn "$AGENT_WS_RUN_DIR sera créé au premier lancement."
 
-if [[ "$BOX_ONLY" -eq 1 && "$SESSION_ONLY" -eq 1 ]]; then
-  echo "Erreur : --box-only et --session-only sont mutuellement exclusives." >&2
-  exit 1
-fi
+  # Au-delà de MemoryHigh, le noyau ralentit l'agent et récupère sa mémoire, sans tuer de processus
+  install_host_file "/etc/systemd/system/user-$AGENT_UID.slice.d/50-agent-ws.conf" 0644 <<EOF_SLICE
+# Installé par agent-ws. Réglage : agent-ws setup --update --cpu-weight N --memory-high VALEUR
+[Slice]
+CPUWeight=$AGENT_CPU_WEIGHT
+MemoryHigh=$AGENT_MEMORY_HIGH
+EOF_SLICE
+  reload_systemd
+}
 
-CONFIG_FILE="/etc/agent-ia-env.conf"
-if [[ ! -r "$CONFIG_FILE" ]]; then
-  echo "Configuration introuvable : $CONFIG_FILE" >&2
-  exit 1
-fi
-
-# shellcheck disable=SC1090
-source "$CONFIG_FILE"
-
-: "${AGENT_USER:?AGENT_USER manquant dans $CONFIG_FILE}"
-: "${BOX_NAME:?BOX_NAME manquant dans $CONFIG_FILE}"
-AGENT_UID="$(id -u "$AGENT_USER" 2>/dev/null || echo "1001")"
-AGENT_RUNTIME="${AGENT_RUNTIME:-/run/user/$AGENT_UID}"
-
-if [[ "$FIX_PERMS" -eq 1 ]]; then
-  if command -v agent-fix-perms >/dev/null 2>&1; then
-    agent-fix-perms || true
+# Accès sans mot de passe au compte de l'agent, et à lui seul. Désactivé par défaut : tout programme
+# lancé par l'utilisateur principal atteint alors les données de l'agent, dont ses jetons.
+setup_configure_sudo() {
+  local tmp
+  if [[ "$1" -eq 0 ]]; then
+    run_sudo rm -f "$AGENT_WS_SUDOERS"
+    return 0
   fi
-fi
-
-echo "Arrêt de l'environnement IA ($AGENT_USER)..."
-
-if [[ "$SESSION_ONLY" -eq 0 ]]; then
-  if command -v distrobox >/dev/null 2>&1; then
-    if [[ -d "$AGENT_RUNTIME" ]]; then
-      echo "- Arrêt du conteneur Distrobox '$BOX_NAME'..."
-      sudo -H -u "$AGENT_USER" env XDG_RUNTIME_DIR="$AGENT_RUNTIME" distrobox stop -Y "$BOX_NAME" 2>/dev/null || true
-    fi
+  tmp="$(_make_temp)"
+  printf "# Installé par agent-ws\n%s ALL=(%s) NOPASSWD: ALL\n" "$MAIN_USER" "$AGENT_USER" > "$tmp"
+  # Un fichier invalide rendrait sudo inutilisable
+  if run_sudo visudo -cqf "$tmp"; then
+    run_sudo install -D -m 0440 "$tmp" "$AGENT_WS_SUDOERS"
+  else
+    warn "Règle sudo refusée par visudo : elle n'a pas été installée."
   fi
-fi
-
-if [[ "$BOX_ONLY" -eq 0 ]]; then
-  echo "- Fermeture des processus résiduels pour l'utilisateur $AGENT_USER..."
-  sudo pkill -u "$AGENT_USER" 2>/dev/null || true
-
-  echo "- Clôture de la session systemd ($AGENT_USER)..."
-  sudo loginctl terminate-user "$AGENT_USER" 2>/dev/null || true
-fi
-
-echo "✓ Environnement IA arrêté."
-EOF_STOP
-  run_sudo install -m 0755 "$tmp" /usr/local/bin/agent-stop
   rm -f "$tmp"
+}
+
+remove_local_files() {
+  run_sudo rm -rf -- /usr/local/lib/agent-ws
+  run_sudo rm -f -- "${AGENT_WS_LAUNCHERS[@]/#//usr/local/bin/}" \
+    /usr/local/share/applications/agent-ws.desktop \
+    /usr/local/share/icons/hicolor/scalable/apps/agent-ws.svg
+}
+
+setup_install_launchers() {
+  command_exists python3 || { err "python3 est nécessaire aux lanceurs."; exit 1; }
+  if [[ "$AGENT_WS_LIB_DIR" == "$AGENT_WS_PACKAGE_DIR" ]]; then
+    # /usr/local/bin passe avant /usr/bin : une ancienne copie masquerait le paquet
+    info "Lanceurs fournis par le paquet Arch. Les copies de /usr/local sont retirées."
+    remove_local_files
+    if command_exists git; then configure_main_git; fi
+  elif [[ ! "$AGENT_WS_SOURCE" -ef "$AGENT_WS_LIB_DIR" ]]; then
+    run_sudo bash "$_AGENT_WS_ROOT/scripts/install-files.sh" "" /usr/local
+  fi
 }
 
 # --- FONCTIONS DE DÉSINSTALLATION (UNINSTALL) PARTAGÉES ---
@@ -919,9 +598,19 @@ uninstall_disable_linger() {
   run_sudo loginctl disable-linger "$AGENT_USER" || true
 }
 
+# Arrête tous les processus de l'agent et attend leur fin : userdel échoue s'il en reste un.
 uninstall_terminate_agent_user() {
-  run_sudo loginctl terminate-user "$AGENT_USER" || true
-  run_sudo pkill -u "$AGENT_USER" || true
+  local signal tries
+  run_sudo loginctl terminate-user "$AGENT_USER" 2>/dev/null || true
+  for signal in TERM KILL; do
+    run_sudo pkill "-$signal" -u "$AGENT_USER" || true
+    for (( tries = 0; tries < 50; tries++ )); do
+      if ! pgrep -u "$AGENT_USER" >/dev/null; then return 0; fi
+      sleep 0.1
+    done
+  done
+  err "Des processus de $AGENT_USER sont toujours actifs."
+  return 1
 }
 
 uninstall_remove_distrobox() {
@@ -930,34 +619,40 @@ uninstall_remove_distrobox() {
 }
 
 uninstall_remove_launchers() {
-  run_sudo rm -f /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-stop /usr/local/bin/agent-fix-perms
+  remove_local_files
+  if [[ "$AGENT_WS_LIB_DIR" == "$AGENT_WS_PACKAGE_DIR" ]]; then
+    info "Les lanceurs viennent du paquet Arch. Pour les retirer : sudo pacman -Rs agent-ws"
+  fi
+  if command_exists git && [[ -n "${MAIN_USER:-}" ]]; then
+    run_sudo -H -u "$MAIN_USER" git config --global \
+      --remove-section "includeIf.gitdir:${SHARED_DIR%/}/" 2>/dev/null || true
+  fi
 }
 
-uninstall_remove_wayland_acl() {
-  local current_socket source_socket
-  current_socket=""
-  if [[ -n "${XDG_RUNTIME_DIR:-}" && -n "${WAYLAND_DISPLAY:-}" ]]; then
-    current_socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-  fi
-  source_socket="${WAYLAND_SOURCE_SOCKET:-$current_socket}"
-  if [[ -z "$source_socket" && -z "$current_socket" ]]; then
-    warn "Aucun socket Wayland connu. Retrait des ACL Wayland ignoré."
-    return 0
-  fi
-  if [[ -n "$source_socket" && -e "$source_socket" ]]; then
-    run_sudo setfacl -x "u:$AGENT_USER" "$source_socket" || true
-  fi
-  if [[ -n "$current_socket" && "$current_socket" != "$source_socket" && -e "$current_socket" ]]; then
-    run_sudo setfacl -x "u:$AGENT_USER" "$current_socket" || true
-  fi
-  if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" ]]; then
-    run_sudo setfacl -x "u:$AGENT_USER" "$XDG_RUNTIME_DIR" || true
-  fi
+uninstall_remove_wayland_access() {
+  local pid_file pid socket
+  # Le processus qui maintient le socket restreint appartient à l'utilisateur principal
+  for pid_file in "$AGENT_WS_RUN_DIR"/*.pid; do
+    [[ -r "$pid_file" ]] || continue
+    pid="$(< "$pid_file")"
+    # Le PID a pu être réattribué si le processus a été tué brutalement
+    if grep -qs "wayland-sandbox.py" "/proc/$pid/cmdline"; then kill "$pid" || true; fi
+  done
+  run_sudo rm -rf -- "$AGENT_WS_RUN_DIR"
+
+  if [[ -z "${XDG_RUNTIME_DIR:-}" ]] || ! id "$AGENT_USER" >/dev/null 2>&1; then return 0; fi
+  for socket in "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR"/wayland-*; do
+    if [[ -d "$socket" || -S "$socket" ]]; then
+      run_sudo setfacl -x "u:$AGENT_USER" "$socket" 2>/dev/null || true
+    fi
+  done
 }
 
 uninstall_remove_config() {
   local cfg="${CONFIG_FILE:-/etc/agent-ia-env.conf}"
-  run_sudo rm -f "$cfg"
+  run_sudo rm -f "$cfg" "$AGENT_WS_TMPFILES" "$AGENT_WS_SUDOERS" \
+    /etc/systemd/system/user-*.slice.d/50-agent-ws.conf
+  reload_systemd
 }
 
 uninstall_remove_shared_dir() {
@@ -990,5 +685,3 @@ uninstall_remove_group() {
     run_sudo groupdel "$SHARED_GROUP" || true
   fi
 }
-
-

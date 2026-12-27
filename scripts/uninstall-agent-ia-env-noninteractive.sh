@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-trap 'echo "\n[ERREUR] Ligne $LINENO. La désinstallation non interactive a été interrompue." >&2' ERR
+trap 'printf "\n[ERREUR] %s, ligne %s. La désinstallation non interactive a été interrompue.\n" "${BASH_SOURCE[0]##*/}" "$LINENO" >&2' ERR
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -58,7 +58,8 @@ Options:
   --remove-agent-runtime
   --remove-subids
   --remove-group
-  --all
+  --all                Tout supprimer, sauf le dossier partagé et son groupe
+                       (ajouter --remove-shared-dir pour effacer aussi les projets)
   --help
 EOF
 }
@@ -67,10 +68,10 @@ parse_args() {
   load_config_or_defaults "$CONFIG_FILE"
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --agent-user) AGENT_USER="$2"; shift 2 ;;
-      --shared-group) SHARED_GROUP="$2"; shift 2 ;;
-      --shared-dir) SHARED_DIR="$2"; shift 2 ;;
-      --box-name) BOX_NAME="$2"; shift 2 ;;
+      --agent-user) require_value "$@"; AGENT_USER="$2"; shift 2 ;;
+      --shared-group) require_value "$@"; SHARED_GROUP="$2"; shift 2 ;;
+      --shared-dir) require_value "$@"; SHARED_DIR="$2"; shift 2 ;;
+      --box-name) require_value "$@"; BOX_NAME="$2"; shift 2 ;;
       --remove-box) REMOVE_BOX=1; shift ;;
       --remove-launchers) REMOVE_LAUNCHERS=1; shift ;;
       --remove-wayland-acl) REMOVE_WAYLAND_ACL=1; shift ;;
@@ -93,13 +94,15 @@ parse_args() {
     REMOVE_LAUNCHERS=1
     REMOVE_WAYLAND_ACL=1
     REMOVE_CONFIG=1
-    REMOVE_SHARED_DIR=1
     DISABLE_LINGER=1
     TERMINATE_AGENT_USER=1
     REMOVE_AGENT_USER=1
     REMOVE_AGENT_RUNTIME=1
     REMOVE_SUBIDS=1
-    REMOVE_GROUP=1
+    # Sans son groupe, le dossier partagé conservé ne serait plus accessible à l'utilisateur principal
+    if [[ "$REMOVE_SHARED_DIR" -eq 1 ]]; then
+      REMOVE_GROUP=1
+    fi
   fi
 }
 
@@ -117,25 +120,16 @@ has_requested_action() {
     || [[ "$REMOVE_GROUP" -eq 1 ]]
 }
 
-prepare_runtime() { uninstall_prepare_runtime; }
-remove_box() { uninstall_remove_distrobox; }
-remove_launchers() { uninstall_remove_launchers; }
-remove_wayland_acl() { uninstall_remove_wayland_acl; }
-remove_config() { uninstall_remove_config; }
-remove_shared_dir() { uninstall_remove_shared_dir; }
-disable_linger() { uninstall_disable_linger; }
-terminate_agent_user() { uninstall_terminate_agent_user; }
-remove_agent_user() { uninstall_remove_agent_user; }
-remove_agent_runtime() { uninstall_remove_agent_runtime; }
-remove_subids() { uninstall_remove_subids; }
-remove_group() { uninstall_remove_group; }
-
 main() {
   require_not_root
   parse_args "$@"
   validate_identifier "Utilisateur IA" "$AGENT_USER"
   validate_identifier "Groupe partagé" "$SHARED_GROUP"
-  validate_shared_dir_for_deletion "$SHARED_DIR"
+  validate_path "Dossier partagé" "$SHARED_DIR"
+  if [[ "$REMOVE_SHARED_DIR" -eq 1 ]]; then
+    validate_shared_dir "$SHARED_DIR"
+    validate_shared_dir_is_configured "$SHARED_DIR"
+  fi
   validate_identifier "Nom du Distrobox" "$BOX_NAME"
 
   print_agent_ws_banner
@@ -147,14 +141,14 @@ main() {
 
   info "Démarrage de la désinstallation non interactive."
   log_step "Paramètres : agent_user=$AGENT_USER, shared_group=$SHARED_GROUP, shared_dir=$SHARED_DIR, box_name=$BOX_NAME"
-  prepare_runtime
+  uninstall_prepare_runtime
   if [[ -n "${AGENT_RUNTIME:-}" ]]; then
     log_step "Runtime utilisateur IA détecté : $AGENT_RUNTIME"
   fi
 
   if [[ "$REMOVE_BOX" -eq 1 ]]; then
     if [[ -n "${AGENT_USER:-}" ]] && id "$AGENT_USER" >/dev/null 2>&1; then
-      run_enabled_step 1 "Suppression du Distrobox" remove_box
+      run_enabled_step 1 "Suppression du Distrobox" uninstall_remove_distrobox
     else
       info "Étape ignorée : Suppression du Distrobox (utilisateur IA introuvable)"
     fi
@@ -162,14 +156,9 @@ main() {
     info "Étape ignorée : Suppression du Distrobox"
   fi
 
-  run_enabled_step "$REMOVE_LAUNCHERS" "Suppression des lanceurs" remove_launchers
-  run_enabled_step "$REMOVE_WAYLAND_ACL" "Suppression des ACL Wayland" remove_wayland_acl
-  run_enabled_step "$REMOVE_CONFIG" "Suppression du fichier de configuration" remove_config
-  run_enabled_step "$REMOVE_SHARED_DIR" "Suppression du dossier partagé" remove_shared_dir
-
   if [[ "$DISABLE_LINGER" -eq 1 ]]; then
     if [[ -n "${AGENT_USER:-}" ]]; then
-      run_enabled_step 1 "Désactivation du linger systemd" disable_linger
+      run_enabled_step 1 "Désactivation du linger systemd" uninstall_disable_linger
     else
       info "Étape ignorée : Désactivation du linger systemd (utilisateur IA non défini)"
     fi
@@ -179,7 +168,7 @@ main() {
 
   if [[ "$TERMINATE_AGENT_USER" -eq 1 ]]; then
     if [[ -n "${AGENT_USER:-}" ]] && id "$AGENT_USER" >/dev/null 2>&1; then
-      run_enabled_step 1 "Arrêt des sessions et processus de l'utilisateur IA" terminate_agent_user
+      run_enabled_step 1 "Arrêt des sessions et processus de l'utilisateur IA" uninstall_terminate_agent_user
     else
       info "Étape ignorée : Arrêt de l'utilisateur IA (introuvable)"
     fi
@@ -187,9 +176,12 @@ main() {
     info "Étape ignorée : Arrêt de l'utilisateur IA"
   fi
 
+  # Avant userdel : setfacl a besoin du nom du compte
+  run_enabled_step "$REMOVE_WAYLAND_ACL" "Retrait de l'accès Wayland" uninstall_remove_wayland_access
+
   if [[ "$REMOVE_AGENT_USER" -eq 1 ]]; then
     if [[ -n "${AGENT_USER:-}" ]] && id "$AGENT_USER" >/dev/null 2>&1; then
-      run_enabled_step 1 "Suppression de l'utilisateur IA" remove_agent_user
+      run_enabled_step 1 "Suppression de l'utilisateur IA" uninstall_remove_agent_user
     else
       info "Étape ignorée : Suppression de l'utilisateur IA (introuvable)"
     fi
@@ -197,12 +189,14 @@ main() {
     info "Étape ignorée : Suppression de l'utilisateur IA"
   fi
 
-  run_enabled_step "$REMOVE_AGENT_RUNTIME" "Suppression du runtime /run/user de l'utilisateur IA" remove_agent_runtime
-  run_enabled_step "$REMOVE_SUBIDS" "Suppression des entrées SubUID/SubGID" remove_subids
+  run_enabled_step "$REMOVE_AGENT_RUNTIME" "Suppression du runtime /run/user de l'utilisateur IA" uninstall_remove_agent_runtime
+  run_enabled_step "$REMOVE_SUBIDS" "Suppression des entrées SubUID/SubGID" uninstall_remove_subids
+  run_enabled_step "$REMOVE_LAUNCHERS" "Suppression des lanceurs" uninstall_remove_launchers
+  run_enabled_step "$REMOVE_SHARED_DIR" "Suppression du dossier partagé" uninstall_remove_shared_dir
 
   if [[ "$REMOVE_GROUP" -eq 1 ]]; then
     if getent group "$SHARED_GROUP" >/dev/null 2>&1; then
-      run_enabled_step 1 "Suppression du groupe partagé" remove_group
+      run_enabled_step 1 "Suppression du groupe partagé" uninstall_remove_group
     else
       info "Étape ignorée : Suppression du groupe partagé (introuvable)"
     fi
@@ -210,6 +204,12 @@ main() {
     info "Étape ignorée : Suppression du groupe partagé"
   fi
 
+  # En dernier : après un échec, la commande peut être relancée avec les mêmes valeurs
+  run_enabled_step "$REMOVE_CONFIG" "Suppression du fichier de configuration" uninstall_remove_config
+
+  if [[ "$REMOVE_ALL" -eq 1 && "$REMOVE_SHARED_DIR" -eq 0 && -d "$SHARED_DIR" ]]; then
+    info "Projets conservés dans $SHARED_DIR, avec le groupe $SHARED_GROUP."
+  fi
   info "Désinstallation non interactive terminée."
 }
 

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-ws, a separate Linux account for your AI agents</title>
+<meta name="description" content="Isolate your AI agents on Arch Linux: dedicated account, Distrobox container, a single shared directory, and a filtered Wayland display.">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="agent-ws, a separate Linux account for your AI agents">
+<meta property="og:description" content="Isolate your AI agents on Arch Linux: dedicated account, Distrobox container, a single shared directory, and a filtered Wayland display.">
+<meta property="og:type" content="website">
+<link rel="alternate" hreflang="fr" href="../">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<script src="../app.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied" data-refused="Copy refused">
+<header class="top">
+  <a class="brand" href="#haut"><img src="../logo.svg" alt="" width="28" height="28"> agent-ws</a>
+  <nav aria-label="Sections">
+    <a href="#acces">Access</a>
+    <a href="#installer">Install</a>
+    <a href="#commandes">Commands</a>
+    <a href="#limites">Limits</a>
+    <a href="https://github.com/hdg-zero/agent-ws">GitHub</a>
+    <a href="../" lang="fr">Français</a>
+  </nav>
+</header>
+
+<main id="haut">
+  <section class="hero">
+    <div>
+      <h1>Give your AI agents their own Linux account</h1>
+      <p>An agent running under your account can read your SSH keys, your browser data, and all your projects. Agent-ws gives it a separate account on Arch Linux, a container, and a single shared directory. Its windows appear in your session, without being able to record it or type for you.</p>
+      <div class="actions">
+        <a class="button primary" href="#installer">Install</a>
+        <a class="button" href="https://github.com/hdg-zero/agent-ws/blob/main/docs/en/README.md">Read the documentation</a>
+      </div>
+    </div>
+    <img src="../logo.svg" alt="agent-ws logo: two connected cubes in an isolated space" width="300" height="300">
+  </section>
+
+  <section id="acces">
+    <h2>What the agent can reach</h2>
+    <p>Compare an agent running under your account with the same agent in agent-ws. The boundary is the Linux account: the container is there for convenience, not security.</p>
+    <div class="chips" id="modes" role="group" aria-label="How the agent is started" hidden>
+      <button type="button" value="own" aria-pressed="false">Under your account</button>
+      <button type="button" value="restricted" aria-pressed="true">With agent-ws</button>
+      <button type="button" value="direct" aria-pressed="false">With agent-ws, direct mode</button>
+    </div>
+    <ul class="access" id="access" data-mode="restricted" aria-live="polite">
+      <li class="none" data-own="open" data-restricted="none" data-direct="none">
+        <span class="wire" aria-hidden="true"></span>
+        <strong>Your home, your SSH keys</strong>
+        <span class="state"><span data-for="own">open</span><span data-for="restricted">closed</span><span data-for="direct">closed</span></span>
+        <span class="why"><span data-for="own">Any file you can read.</span><span data-for="restricted">Your home is set to mode 0700.</span><span data-for="direct">Your home is set to mode 0700.</span></span>
+      </li>
+      <li class="wanted" data-own="open" data-restricted="wanted" data-direct="wanted">
+        <span class="wire" aria-hidden="true"></span>
+        <strong>Your projects</strong>
+        <span class="state"><span data-for="own">open</span><span data-for="restricted">limited</span><span data-for="direct">limited</span></span>
+        <span class="why"><span data-for="own">All of them, with your rights.</span><span data-for="restricted">Only those you place in /srv/ia-projets.</span><span data-for="direct">Only those you place in /srv/ia-projets.</span></span>
+      </li>
+      <li class="none" data-own="open" data-restricted="none" data-direct="open">
+        <span class="wire" aria-hidden="true"></span>
+        <strong>Capturing your screen</strong>
+        <span class="state"><span data-for="own">open</span><span data-for="restricted">closed</span><span data-for="direct">open</span></span>
+        <span class="why"><span data-for="own">Depending on what your compositor allows.</span><span data-for="restricted">The compositor hides these features from the agent's applications.</span><span data-for="direct">The agent uses the main Wayland socket.</span></span>
+      </li>
+      <li class="none" data-own="open" data-restricted="none" data-direct="open">
+        <span class="wire" aria-hidden="true"></span>
+        <strong>Simulated keyboard and mouse</strong>
+        <span class="state"><span data-for="own">open</span><span data-for="restricted">closed</span><span data-for="direct">open</span></span>
+        <span class="why"><span data-for="own">Depending on what your compositor allows.</span><span data-for="restricted">An agent window only receives what you type in it.</span><span data-for="direct">The agent can type in your other windows.</span></span>
+      </li>
+      <li class="none" data-own="open" data-restricted="none" data-direct="open">
+        <span class="wire" aria-hidden="true"></span>
+        <strong>Microphone and sound</strong>
+        <span class="state"><span data-for="own">open</span><span data-for="restricted">closed</span><span data-for="direct">open</span></span>
+        <span class="why"><span data-for="own">Through your PipeWire server.</span><span data-for="restricted">The agent cannot reach your session's sockets.</span><span data-for="direct">Access to your session's directory also opens PipeWire.</span></span>
+      </li>
+      <li class="known" data-own="open" data-restricted="known" data-direct="known">
+        <span class="wire" aria-hidden="true"></span>
+        <strong>Internet and local network</strong>
+        <span class="state"><span data-for="own">open</span><span data-for="restricted">open</span><span data-for="direct">open</span></span>
+        <span class="why"><span data-for="own">Full, including localhost.</span><span data-for="restricted">Full, including localhost. Agent-ws does not filter the network.</span><span data-for="direct">Full, including localhost. Agent-ws does not filter the network.</span></span>
+      </li>
+    </ul>
+  </section>
+
+  <section id="installer">
+    <h2>Install</h2>
+    <p>You need Arch Linux and sudo. The isolated display requires a compositor that offers security-context-v1, such as Hyprland or Sway. Read the scripts before running them: they create an account and change permissions. Script messages are in French.</p>
+    <div class="chips" id="cases" role="group" aria-label="Situation" hidden>
+      <button type="button" value="first" aria-pressed="true">First installation</button>
+      <button type="button" value="auto" aria-pressed="false">Without questions</button>
+      <button type="button" value="update" aria-pressed="false">Update</button>
+      <button type="button" value="remove" aria-pressed="false">Uninstall</button>
+    </div>
+    <div data-case="first">
+      <h3>First installation</h3>
+      <ol class="guide">
+        <li>
+          <p>Install the Arch package of the latest version.</p>
+          <div class="command"><pre>curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst</pre></div>
+        </li>
+        <li>
+          <p>Start the installation. It asks for confirmation before each step.</p>
+          <div class="command"><pre>agent-ws setup</pre></div>
+        </li>
+        <li>
+          <p>Enter the container, then install the tools you need. Your projects are in /Projets.</p>
+          <div class="command"><pre>ai</pre></div>
+        </li>
+      </ol>
+    </div>
+    <div data-case="auto">
+      <h3>Without questions</h3>
+      <ol class="guide">
+        <li>
+          <p>Install the Arch package of the latest version.</p>
+          <div class="command"><pre>curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst</pre></div>
+        </li>
+        <li>
+          <p>A single option is enough to get no questions. The --help option lists the settings.</p>
+          <div class="command"><pre>agent-ws setup --agent-user agent</pre></div>
+        </li>
+      </ol>
+    </div>
+    <div data-case="update">
+      <h3>Update</h3>
+      <ol class="guide">
+        <li>
+          <p>Install the new package, then apply the update. The configuration, projects, and container are kept.</p>
+          <div class="command"><pre>curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst
+agent-ws setup --update</pre></div>
+        </li>
+        <li>
+          <p>Check the installation.</p>
+          <div class="command"><pre>agent-ws doctor</pre></div>
+        </li>
+      </ol>
+    </div>
+    <div data-case="remove">
+      <h3>Uninstall</h3>
+      <ol class="guide">
+        <li>
+          <p>Remove the account, the container, and the commands. Your projects stay in place.</p>
+          <div class="command"><pre>agent-ws uninstall --all
+sudo pacman -Rs agent-ws</pre></div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="commandes">
+    <h2>Commands</h2>
+    <p>You run them from your session. They switch accounts for you.</p>
+    <div class="scroll">
+      <table>
+        <tr><td><code>ai</code></td><td>Opens a shell in the container.</td></tr>
+        <tr><td><code>ai &lt;command&gt;</code></td><td>Runs a command in the container.</td></tr>
+        <tr><td><code>ai --bg &lt;command&gt;</code></td><td>Detaches it from the terminal and sends its output to the journal.</td></tr>
+        <tr><td><code>agent-shell</code></td><td>Opens a host terminal under the agent's account.</td></tr>
+        <tr><td><code>agent-run &lt;command&gt;</code></td><td>Runs a host command under the agent's account.</td></tr>
+        <tr><td><code>agent-ws terminal</code></td><td>Opens a dedicated terminal, like the "Agent IA" menu entry.</td></tr>
+        <tr><td><code>agent-ws status</code></td><td>Shows the state and memory use.</td></tr>
+        <tr><td><code>agent-ws doctor</code></td><td>Checks the installation and gives the fixes.</td></tr>
+        <tr><td><code>agent-ws fix-perms</code></td><td>Restores the shared directory's permissions.</td></tr>
+        <tr><td><code>agent-ws stop</code></td><td>Stops the container and the agent's session.</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section id="limites">
+    <h2>What remains up to you</h2>
+    <p>Agent-ws suits AI-assisted development. It does not replace a virtual machine for running hostile code.</p>
+    <div class="cards">
+      <div class="card"><h3>Shared repositories</h3><p>The agent can change .git/config and the hooks. Run Git inside the container, or work from a clone made with git clone --no-local.</p></div>
+      <div class="card"><h3>Scripts in the shared directory</h3><p>Review any script the agent may have changed before running it under your account, and never run it with sudo.</p></div>
+      <div class="card"><h3>Secrets</h3><p>Give the agent dedicated, revocable tokens. It can send anything it can read over the Internet.</p></div>
+    </div>
+    <p><a href="https://github.com/hdg-zero/agent-ws/blob/main/docs/en/security.md">Read the security guide</a></p>
+  </section>
+</main>
+
+<footer>MIT license. <a href="https://github.com/hdg-zero/agent-ws">Source code</a>, <a href="https://github.com/hdg-zero/agent-ws/blob/main/CHANGELOG.md">changelog (in French)</a>.</footer>
+</body>
+</html>

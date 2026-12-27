@@ -1,5 +1,33 @@
 # Daily usage
 
+## The `agent-ws` command
+
+```bash
+agent-ws terminal            # dedicated terminal in the container
+agent-ws status              # state, container, and memory use
+agent-ws doctor              # checks the installation without changing anything
+agent-ws stop                # stops the environment
+agent-ws fix-perms           # restores the shared directory's permissions
+agent-ws setup --update      # updates the installation
+```
+
+The "Agent IA" menu entry runs `agent-ws terminal`. With `kitty`, `foot`, or `alacritty`, the window has the `agent-ws` class, so a compositor rule can target it. Command output is in French.
+
+### State for a script or a desktop shell
+
+`agent-ws status --json` reads the state without `sudo` and without running Podman. It exits with code 0, or 2 if agent-ws is not configured.
+
+```json
+{"version": "2.0.0", "configured": true, "state": "running", "agent_user": "agent", "agent_uid": 1001,
+ "box": "agent-ia", "shared_dir": "/srv/ia-projets", "wayland_mode": "restricted",
+ "memory_bytes": 1408409600, "memory_limit_bytes": 11811160064, "cpu_usec": 8915276476, "tasks": 315}
+```
+
+- `state` is `running` (container running), `idle` (container stopped, agent session open), or `stopped`.
+- `memory_bytes` excludes the file cache. `cpu_usec` is a running total: usage is computed between two reads.
+- The last four values are `null` when unavailable, or without a limit for `memory_limit_bytes`.
+- Without a configuration, only `version`, `configured`, and `state` are present.
+
 ## Main commands
 
 ### Enter the Distrobox
@@ -12,7 +40,7 @@ This launcher:
 
 - reloads configuration from `/etc/agent-ia-env.conf`;
 - automatically detects whether Wayland is available (graphical session) or switches to CLI/headless mode;
-- reapplies required ACLs on the active Wayland socket in a Wayland session;
+- sets up the restricted Wayland socket, unless it already exists;
 - applies umask `0002` to preserve group write permissions on newly created files;
 - enters the Distrobox as the AI user.
 
@@ -30,7 +58,7 @@ The script opens the preferred graphical terminal (configured or automatically d
 agent-run <command> [arguments...]
 ```
 
-`agent-run` launches a command on the host under the identity of `agent` (with umask `0002`). In a Wayland session, it passes the main Wayland socket and forces Wayland backends (`ELECTRON_OZONE_PLATFORM_HINT`, `MOZ_ENABLE_WAYLAND`, `GDK_BACKEND`, `QT_QPA_PLATFORM`). In headless or terminal mode, it runs directly in CLI mode. It uses `/run/user/<uid-agent>` as `XDG_RUNTIME_DIR` so IPC sockets are created on the `agent` side.
+`agent-run` launches a command on the host under the identity of `agent` (with umask `0002`). In a Wayland session, it passes the restricted socket and forces Wayland backends (`ELECTRON_OZONE_PLATFORM_HINT`, `MOZ_ENABLE_WAYLAND`, `GDK_BACKEND`, `QT_QPA_PLATFORM`). In headless or terminal mode, it runs directly in CLI mode. It uses `/run/user/<uid-agent>` as `XDG_RUNTIME_DIR` so IPC sockets are created on the `agent` side.
 
 Example:
 
@@ -49,12 +77,17 @@ ai
 # Run a command inside the container
 ai <command> [arguments...]
 
-# Run a graphical or long-running command in background (detached)
+# Run a graphical or long-running command in background (completely detached from terminal)
 ai --bg <command> [arguments...]
 
 # Restore shared group write permissions
 ai --fix-perms
+
+# Show the installed version
+ai --version
 ```
+
+> **Note:** The `--bg` option completely detaches the process from the host terminal via a new session (`setsid`), releasing the prompt immediately and allowing the terminal window to be closed without interrupting the background application. If `sudo` asks for a password, you enter it before the process detaches. The command output is available with `journalctl -t agent-ws-bg`.
 
 ### Restore shared folder write permissions
 
@@ -62,7 +95,13 @@ ai --fix-perms
 agent-fix-perms
 ```
 
-If third-party programs or tools create files with restrictive permissions, this command instantly reapplies the `setgid` bit (`2770`), `g+rwX` permissions, and default POSIX ACLs on `/srv/ia-projets`.
+If third-party programs or tools create files with restrictive permissions, this command restores the group's permissions on `/srv/ia-projets`:
+
+- directories get mode `2770` and default ACLs;
+- files give the group the same permissions as their owner: a document does not become executable, and a read-only file stays read-only;
+- owners are preserved and symbolic links are not followed.
+
+The command prints how many items it fixed and exits with an error if some could not be fixed.
 
 ### Stop the container and AI session
 
@@ -101,22 +140,29 @@ This path maps to the host shared project directory, typically:
 
 ## Best practices
 
-### Work in Git
+### Work inside Git
 
-Before letting an agent modify a project:
+Before letting an agent modify a project, create a checkpoint. Run Git commands inside the container:
 
 ```bash
-git status
-git add -A
-git commit -m "checkpoint before AI session"
+ai git -C /Projets/<project> status
+ai git -C /Projets/<project> add -A
+ai git -C /Projets/<project> commit -m "checkpoint before AI session"
 ```
 
 After the session:
 
 ```bash
-git diff
-git status
+ai git -C /Projets/<project> diff
 ```
+
+The agent can write to `.git/config` and `.git/hooks`. A Git command run from your main account in this repository would execute whatever was placed there. To publish or continue the work from your account, use a clone, which copies neither the configuration nor the hooks:
+
+```bash
+git clone --no-local /srv/ia-projets/<project> ~/src/<project>
+```
+
+See [Security](security.md#shared-projects).
 
 ### Limit secrets
 

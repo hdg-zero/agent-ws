@@ -1,0 +1,58 @@
+name: Publication
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier la version
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          if [[ "$(< lib/VERSION)" != "$version" ]]; then
+            echo "::error file=lib/VERSION::lib/VERSION n'annonce pas la version $version"
+            exit 1
+          fi
+          if ! grep -qx "pkgver=$version" packaging/PKGBUILD; then
+            echo "::error file=packaging/PKGBUILD::packaging/PKGBUILD n'annonce pas la version $version"
+            exit 1
+          fi
+          if ! grep -qF "## [$version] - " CHANGELOG.md; then
+            echo "::error file=CHANGELOG.md::CHANGELOG.md n'annonce pas la version $version"
+            exit 1
+          fi
+
+      - name: Paquet Arch
+        run: packaging/build.sh publication
+
+      - name: Sommes de contrôle
+        run: cd publication && sha256sum -- * > SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: publication/agent-ws-*
+
+      # Les liens relatifs du journal ne fonctionnent pas dans une publication : les rendre absolus.
+      - name: Publier avec les notes du journal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" \
+            '/^## \[/ { found = index($0, "[" version "]") } found && !/^## \[/' CHANGELOG.md \
+            | grep -v '^\[.*\]: ' \
+            | sed "s|](docs/|](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/|g" > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md publication/*

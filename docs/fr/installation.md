@@ -5,14 +5,37 @@
 Le script actuel cible principalement :
 
 - Arch Linux ;
-- une session Wayland, typiquement Hyprland ;
+- une session Wayland, typiquement Hyprland. L'affichage isolé demande un compositeur qui propose `security-context-v1` (vérifié avec Hyprland 0.57, présent dans wlroots, donc Sway) ;
 - `sudo` fonctionnel ;
 - connectivité réseau ;
 - les droits nécessaires pour installer des paquets et créer des comptes.
 
-## Installation recommandée
+## Paquet Arch
 
-Le parcours conseillé est l'installation manuelle. C'est la meilleure manière de comprendre :
+Chaque version publiée contient un paquet et sa somme de contrôle :
+
+```bash
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst
+```
+
+Pour vérifier aussi que le paquet a été construit par le dépôt : `gh attestation verify agent-ws-any.pkg.tar.zst --repo hdg-zero/agent-ws`.
+
+Le paquet installe les commandes et leurs dépendances. Il ne crée ni compte ni conteneur, ce que fait ensuite l'assistant :
+
+```bash
+agent-ws setup
+```
+
+`agent-ws setup` sans option pose ses questions. Avec des options, il n'en pose aucune et accepte celles de l'[installation non interactive](#installation-non-interactive). Le reste de ce guide emploie les scripts d'un clone : `agent-ws setup` et `agent-ws uninstall` lancent les mêmes.
+
+Si tu utilisais déjà un clone, voir [Passer d'un clone au paquet](mise-a-jour.md#passer-dun-clone-au-paquet).
+
+## Comprendre avant d'installer
+
+L'installation manuelle est la meilleure manière de comprendre :
 
 - où se situe la vraie frontière de sécurité ;
 - quels droits sont accordés ;
@@ -41,33 +64,29 @@ Le parcours manuel recommandé est :
 3. créer un groupe et un dossier partagé ;
 4. vérifier que l'utilisateur IA possède des entrées SubUID/SubGID valides ;
 5. activer le linger pour obtenir `/run/user/<uid-agent>` ;
-6. donner des ACL temporaires au socket Wayland ;
-7. créer le Distrobox en tant qu'utilisateur IA ;
-8. monter le dossier partagé et le socket Wayland ;
-9. installer les outils dans le conteneur.
+6. créer le Distrobox en tant qu'utilisateur IA, avec le dossier partagé monté ;
+7. créer un socket Wayland restreint pour l'affichage ;
+8. installer les outils dans le conteneur.
 
 Tu peux ensuite utiliser les scripts seulement si tu veux reproduire ou automatiser ce comportement.
 
-### Création manuelle validée
+### Commandes manuelles
 
-Après création de l'utilisateur, du groupe et du dossier partagé, le process validé utilise les entrées SubUID/SubGID de l'utilisateur IA puis active son runtime :
+Après création de l'utilisateur, du groupe et du dossier partagé, vérifie les entrées SubUID/SubGID de l'utilisateur IA puis active son runtime :
 
 ```bash
 grep '^agent:' /etc/subuid /etc/subgid
 sudo loginctl enable-linger agent
 ```
 
-La création validée du Distrobox est :
+Crée ensuite le Distrobox :
 
 ```bash
 AGENT_UID="$(id -u agent)"
-USER_WAYLAND_SOCKET="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 
 sudo -H -u agent \
   env \
   XDG_RUNTIME_DIR="/run/user/$AGENT_UID" \
-  WAYLAND_DISPLAY="wayland-user" \
-  XDG_SESSION_TYPE=wayland \
   HOME=/home/agent \
   USER=agent \
   LOGNAME=agent \
@@ -75,18 +94,24 @@ sudo -H -u agent \
   distrobox create --name agent-ia \
     --image docker.io/library/archlinux:latest \
     --volume /srv/ia-projets:/Projets:rw \
-    --volume "$USER_WAYLAND_SOCKET:/run/user/$AGENT_UID/wayland-user"
+    --init-hooks "echo 'umask 0002' > /etc/profile.d/00-agent-umask.sh"
 ```
 
-L'entrée validée dans le conteneur est :
+Depuis ta session graphique et la racine du dépôt, crée le socket Wayland restreint. À refaire après chaque redémarrage du compositeur, ce que les lanceurs font seuls :
 
 ```bash
-AGENT_UID="$(id -u agent)"
+sudo install -d -m 2750 -o "$USER" -g agent /run/agent-ws
+python3 -I lib/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"
+sudo -u agent ln -sfn "/run/host/run/agent-ws/$WAYLAND_DISPLAY" "/run/user/$AGENT_UID/wayland-agent-ws-box"
+```
 
+Entre enfin dans le conteneur :
+
+```bash
 sudo -H -u agent \
   env \
   XDG_RUNTIME_DIR="/run/user/$AGENT_UID" \
-  WAYLAND_DISPLAY="wayland-user" \
+  WAYLAND_DISPLAY=wayland-agent-ws-box \
   XDG_SESSION_TYPE=wayland \
   HOME=/home/agent \
   USER=agent \
@@ -97,12 +122,12 @@ sudo -H -u agent \
 
 ## Installation assistée par script
 
-Le dépôt fournit maintenant deux variantes :
+Le dépôt fournit deux variantes :
 
 - `scripts/setup-agent-ia-env.sh` : version interactive, adaptée à une première installation ;
 - `scripts/setup-agent-ia-env-noninteractive.sh` : version non interactive, adaptée à l'automatisation.
 
-Le dépôt fournit un script interactif :
+Version interactive :
 
 ```bash
 chmod +x scripts/setup-agent-ia-env.sh
@@ -135,14 +160,19 @@ Exemple avec options :
 Options utiles :
 
 - `--preferred-terminal NAME` : spécifie le terminal préféré (par exemple `foot`, `alacritty`, `kitty`, etc.).
+- `--wayland-mode restricted|direct` : `restricted` par défaut. `direct` donne accès au socket principal, sans filtrage (voir [Architecture](architecture.md#flux-graphique-wayland)).
+- `--cpu-weight N` et `--memory-high VALEUR` : [limites de ressources](architecture.md#limites-de-ressources) de l'agent.
+- `--passwordless` : accès au compte de l'agent sans mot de passe, voir [Sécurité](securite.md#accès-sans-mot-de-passe). `--no-passwordless` le retire.
 - `--recreate-box`
 - `--skip-host-packages`
 - `--skip-launchers`
 - `--skip-subids`
 - `--skip-agent-runtime`
+- `--skip-host-config`
 
-### Support du mode sans tête (Headless)
-Le script de configuration détecte automatiquement la présence d'une session Wayland. Si aucune session n'est détectée (par exemple lors d'une installation sur un serveur sans tête via SSH ou un outil d'automatisation/provisioning), le script n'échoue plus. Il bascule automatiquement en mode CLI pure : la création de la Distrobox s'effectue sans montage de socket graphique et les étapes d'ACL Wayland sont passées avec un simple avertissement.
+### Serveur sans session graphique
+
+Aucune session graphique n'est nécessaire à l'installation. Sans affichage, les lanceurs exécutent les commandes en mode texte. Si tu ouvres une session Wayland plus tard, rien n'est à recréer.
 
 ## Ce que fait le script
 
@@ -156,6 +186,9 @@ Sous Arch, le script installe si nécessaire :
 - `fuse-overlayfs`
 - `slirp4netns`
 - `passt`
+- `python`, utilisé par les lanceurs
+
+La version non interactive passe `--noconfirm` à `pacman`.
 
 ### 2. Crée ou réutilise l'utilisateur IA
 
@@ -169,7 +202,7 @@ Le compte est pensé pour un usage via `sudo -u`, pas comme session graphique co
 
 ### Image par défaut
 
-La documentation v1 validée utilise par défaut :
+L'image utilisée par défaut est :
 
 ```text
 docker.io/library/archlinux:latest
@@ -194,6 +227,8 @@ Avec :
 - groupe partagé `iawork` ;
 - droits `2770` ;
 - ACL par défaut en lecture/écriture/exécution pour le groupe partagé.
+
+Le script refuse les dossiers système, les homes et les dossiers communs comme `/srv` ou `/opt`. Choisis un sous-dossier dédié.
 
 ### 5. Protège le home principal
 
@@ -221,33 +256,33 @@ Puis il attend que le runtime réel existe :
 
 Il ne crée plus ce dossier à la main.
 
-### 7. Prépare l'accès Wayland
+### 7. Prépare l'hôte
 
-Le script :
+Le script écrit deux fichiers :
 
-- détecte le socket Wayland courant ;
-- donne temporairement au compte IA les ACL nécessaires ;
-- enregistre le chemin du socket source dans la configuration.
+- `/etc/tmpfiles.d/agent-ws.conf` crée le dossier du socket Wayland restreint à chaque démarrage ;
+- `/etc/systemd/system/user-<uid-agent>.slice.d/50-agent-ws.conf` fixe les [limites de ressources](architecture.md#limites-de-ressources) de l'agent.
+
+La version interactive propose aussi un accès au compte de l'agent [sans mot de passe](securite.md#accès-sans-mot-de-passe), refusé par défaut.
 
 ### 8. Crée le Distrobox
 
-Le Distrobox est créé comme utilisateur IA, avec au minimum :
-
-- montage de `/srv/ia-projets` vers `/Projets` ;
-- montage du socket Wayland dans le runtime du compte IA ;
-- variables d'environnement Wayland nécessaires.
+Le Distrobox est créé comme utilisateur IA, avec `/srv/ia-projets` monté dans `/Projets`. Il ne contient aucune référence à la session graphique : les lanceurs préparent l'affichage à chaque démarrage.
 
 ### 9. Installe les lanceurs
 
-Le script écrit :
+Le script écrit les fichiers suivants. Avec le paquet Arch, seul le premier est écrit : les autres sont déjà dans `/usr`.
 
 - `/etc/agent-ia-env.conf`
+- `/usr/local/bin/agent-ws`
 - `/usr/local/bin/agent-ia-enter`
 - `/usr/local/bin/agent-shell`
 - `/usr/local/bin/agent-run`
 - `/usr/local/bin/ai`
 - `/usr/local/bin/agent-fix-perms`
 - `/usr/local/bin/agent-stop`
+- `/usr/local/lib/agent-ws/` : fonctions communes aux lanceurs, correction des permissions, état et diagnostic, socket Wayland restreint, réglage Git partagé et scripts d'installation
+- `/usr/local/share/` : entrée de menu « Agent IA » et son icône
 
 ## Installation manuelle des outils dans le conteneur
 
@@ -263,6 +298,12 @@ sudo pacman -S --needed --noconfirm git curl wget base-devel nodejs npm python p
 ```
 
 ## Vérifications après installation
+
+```bash
+agent-ws doctor
+```
+
+La commande vérifie les comptes, les permissions, les limites et l'affichage, sans rien modifier. Elle donne la correction de chaque problème. Les vérifications suivantes permettent de contrôler les points essentiels soi-même.
 
 ### Vérifier que l'utilisateur IA ne lit pas le home principal
 
@@ -297,6 +338,8 @@ cd /Projets
 
 ## Désinstallation
 
+Avec le paquet Arch, `agent-ws uninstall` lance ces scripts. Retire ensuite le paquet avec `sudo pacman -Rs agent-ws`.
+
 Deux variantes sont disponibles :
 
 - `scripts/uninstall-agent-ia-env.sh` : version interactive ;
@@ -313,8 +356,8 @@ Il permet de supprimer au choix :
 
 - le Distrobox ;
 - les lanceurs ;
-- les ACL Wayland ;
-- le fichier de configuration ;
+- l'accès à l'affichage Wayland ;
+- le fichier de configuration, les limites de ressources et la règle `sudo` facultative ;
 - le dossier partagé ;
 - les sessions/processus de l'utilisateur IA ;
 - le runtime `/run/user/<uid-agent>` ;
@@ -338,6 +381,14 @@ Pour tout supprimer dans le périmètre géré par le script :
 ./scripts/uninstall-agent-ia-env-noninteractive.sh --all
 ```
 
-`--all` supprime aussi l'utilisateur IA, son home, son runtime, ses entrées SubUID/SubGID, le groupe partagé et le dossier partagé.
+`--all` supprime aussi l'utilisateur IA, son home, son runtime et ses entrées SubUID/SubGID. **Les projets sont conservés**, ainsi que le groupe partagé qui permet d'y accéder.
+
+Pour effacer aussi les projets et le groupe :
+
+```bash
+./scripts/uninstall-agent-ia-env-noninteractive.sh --all --remove-shared-dir
+```
+
+Cette option n'accepte que le dossier enregistré dans `/etc/agent-ia-env.conf`.
 
 Sans option, la version non interactive échoue volontairement avec un message d'usage au lieu de ne rien faire silencieusement.

@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un nouveau commit rend l'exécution précédente inutile.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: archlinux:latest
+      # Les tests montent leurs propres /etc, /home et /run dans un espace de noms isolé.
+      options: --privileged
+    steps:
+      # Arch ne prend pas en charge les mises à jour partielles : tout est mis à jour.
+      - name: Installer les paquets
+        run: pacman -Syu --noconfirm --needed acl actionlint desktop-file-utils diffutils git python shellcheck sudo
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scripts et flux
+        run: |
+          tests/lint.sh
+          actionlint
+
+      - name: Liens de la documentation et du site
+        run: tests/check-links.py
+
+      - name: Validation des chemins et permissions
+        run: tests/test_permissions_and_security.sh
+
+      - name: Installation et mise à jour
+        run: tests/test_install_update.sh
+
+      - name: Permissions, arrière-plan et désinstallation
+        run: tests/test_hardening.sh
+
+      - name: Affichage Wayland
+        run: tests/test_wayland.sh
+
+      - name: Commande agent-ws, hôte et paquet
+        run: tests/test_integration.sh
+
+  paquet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Construire et installer le paquet Arch
+        run: packaging/build.sh publication

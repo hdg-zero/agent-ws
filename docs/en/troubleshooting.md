@@ -1,5 +1,7 @@
 # Troubleshooting
 
+Start with `agent-ws doctor`: it checks the installation and gives the command that fixes each problem.
+
 ## `chmod /run/user/1000/libpod: operation not permitted`
 
 ### Likely cause
@@ -44,24 +46,40 @@ Update your launchers to the version that automatically restores the runtime dir
 
 ### Likely causes
 
-- the current Wayland socket is no longer the one mounted when the Distrobox was created;
-- ACLs on the runtime directory or socket were lost after logout/reconnection;
-- the script is not being launched from an actual Wayland session;
-- the socket no longer exists under the expected name.
-
-### Checks
-
-```bash
-echo "$XDG_RUNTIME_DIR"
-echo "$WAYLAND_DISPLAY"
-ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-```
+- the command was not started from the graphical session;
+- the compositor restarted while the container was running: applications that were already open lost their display;
+- the compositor does not offer `security-context-v1`.
 
 ### Fix
 
-1. Run `agent-ia-enter` again from the active graphical session.
-2. Rerun `scripts/setup-agent-ia-env.sh` if the host Wayland socket changed.
-3. Recreate the Distrobox if its bind mount still points to an old socket.
+Run `ai` or `agent-ia-enter` again from the active graphical session: the launcher recreates the restricted socket. The container does not need to be recreated.
+
+If the problem persists, check your session's socket, then the agent's:
+
+```bash
+ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+python3 -I /usr/lib/agent-ws/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"; echo "code $?"
+```
+
+Without the Arch package, replace `/usr/lib` with `/usr/local/lib`.
+
+- Code 0: the restricted socket responds.
+- Code 1: the displayed message gives the cause.
+- Code 3: your compositor does not offer this protocol. See the next section.
+
+## `Attention : affichage graphique désactivé` (display disabled)
+
+The launcher could not create the restricted socket, and never uses the main socket instead without your consent.
+
+If your compositor does not offer `security-context-v1`, you can accept unfiltered access. The agent's applications will then be able to capture the screen and simulate the keyboard:
+
+```bash
+./scripts/setup-agent-ia-env-noninteractive.sh --launchers-only --wayland-mode direct
+```
+
+## Screen capture does not work in an agent application
+
+This is intended. The restricted socket hides screen capture, virtual keyboards, and background clipboard access from the agent's applications (see [Architecture](architecture.md#wayland-gui-flow)). Take the capture from your session, then drop the file in `/srv/ia-projets`.
 
 ## `Authorization required, but no authorization protocol specified` then `Error: cannot open display: :1`
 
@@ -139,12 +157,11 @@ ai --fix-perms
 
 1. **Recursively restore permissions and ACLs:**
    ```bash
-   sudo chown -R root:iawork /srv/ia-projets
-   sudo chmod 2770 /srv/ia-projets
+   sudo chown root:iawork /srv/ia-projets
+   sudo chgrp -R iawork /srv/ia-projets
    sudo find /srv/ia-projets -type d -exec chmod 2770 {} +
-   sudo chmod -R g+rwX /srv/ia-projets
-   sudo setfacl -R -m g:iawork:rwx,m::rwx /srv/ia-projets
-   sudo setfacl -R -d -m g:iawork:rwx,m::rwx /srv/ia-projets
+   sudo setfacl -R -m g:iawork:rwX /srv/ia-projets
+   sudo setfacl -R -d -m g:iawork:rwx /srv/ia-projets
    ```
 
 2. **Verify the AI user's umask:**
@@ -162,9 +179,9 @@ ai --fix-perms
 
 ### Likely causes
 
-- `foot` is not installed on the host or in the expected path;
-- the current session is not Wayland;
-- the current socket ACLs could not be applied.
+- no supported terminal is installed on the host;
+- the command was not started from a Wayland session;
+- the restricted socket could not be created (see above).
 
 ### Check
 
@@ -176,7 +193,7 @@ echo "$WAYLAND_DISPLAY"
 
 ### Fix
 
-Re-run the setup or adapt the launcher if you prefer another terminal emulator.
+Install a supported terminal (`foot`, `alacritty`, `kitty`, `gnome-terminal`, `konsole`, or `xfce4-terminal`). To prefer one, run the setup again with `--launchers-only --preferred-terminal NAME`.
 
 ## The Distrobox already exists but no longer works properly
 
@@ -184,19 +201,21 @@ Re-run the setup or adapt the launcher if you prefer another terminal emulator.
 
 Remove and recreate the container with the setup script, especially if:
 
-- the name of the Wayland socket has changed;
 - the mounted volumes no longer match;
 - container dependencies are corrupted.
 
 ## Start over from scratch
 
-If trials have left too much intermediate state, the most reliable way is to delete the AI user completely and recreate the environment.
+If trials have left too much intermediate state, the most reliable way is to delete the AI user completely and recreate the environment. `agent-ws uninstall --all` does this and keeps your projects. If it fails, here are the equivalent commands:
 
 ```bash
 sudo loginctl disable-linger agent 2>/dev/null || true
 sudo loginctl terminate-user agent 2>/dev/null || true
 sudo pkill -u agent 2>/dev/null || true
-sudo rm -f /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-fix-perms /usr/local/bin/agent-stop /etc/agent-ia-env.conf
+sudo rm -f /usr/local/bin/{ai,agent-ws,agent-ia-enter,agent-shell,agent-run,agent-fix-perms,agent-stop}
+sudo rm -f /etc/agent-ia-env.conf /etc/tmpfiles.d/agent-ws.conf /etc/sudoers.d/zz-agent-ws
+sudo rm -f /etc/systemd/system/user-1001.slice.d/50-agent-ws.conf
+sudo rm -rf /usr/local/lib/agent-ws /run/agent-ws
 sudo userdel -r agent
 sudo rm -rf /home/agent /run/user/1001
 sudo sed -i '/^agent:/d' /etc/subuid
@@ -276,17 +295,28 @@ In recent versions of Electron/Chromium, applications attempt to use the XDG Des
 
 Because the Distrobox container shares the user's DBus session bus, the request wakes up the `xdg-desktop-portal-gtk.service` on the host side for the AI user. However, this systemd service starts **on the host** (outside the container) where it cannot access the Wayland socket directly, resulting in a `cannot open display:` error and aborting the request (`Request ended (non-user cancelled)` error).
 
-### Fix
+### Automatic handling
 
-Force the GTK portal service to run in the background **inside** the container (where the Wayland socket is properly mounted and accessible) so that DBus requests are handled locally.
+The `agent-ia-enter` launcher (used by `ai`) and the default AI user configuration in `setup-agent-ia-env.sh` handle this scenario automatically:
+- Whenever a Wayland session is active, `agent-ia-enter` starts `xdg-desktop-portal-gtk` in the background inside the container before executing the requested command.
+- The `~/.bashrc` and `~/.bash_profile` files of the AI user also include this check for interactive sessions.
 
-Add the following block to the end of `/home/agent/.bash_profile` inside the container:
+### Manual restart if needed
+
+If the portal was stopped or needs to be restarted manually:
 
 ```bash
-# Start GTK portal in the background inside the container if not already running
-if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && ! pgrep -u "$USER" -f "/usr/lib/xdg-desktop-portal-[g]tk" >/dev/null; then
-    /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
-fi
+# From the host session (recommended):
+ai --bg /usr/lib/xdg-desktop-portal-gtk -r
+
+# Or from inside the container:
+nohup /usr/lib/xdg-desktop-portal-gtk -r >/dev/null 2>&1 &
+```
+
+You can verify that the service is listening on the D-Bus bus with:
+
+```bash
+dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply /org/freedesktop/DBus org.freedesktop.DBus.ListNames | grep "impl.portal.desktop.gtk"
 ```
 
 ## When to stop debugging and switch to a VM

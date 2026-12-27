@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Raccourci vers le Distrobox.
+set -Eeuo pipefail
+
+usage() {
+  cat <<'EOF_USAGE'
+Usage :
+  ai                       Ouvre un shell dans le conteneur
+  ai <commande> [args...]  Exécute une commande dans le conteneur
+  ai --bg <commande>...    Exécute une commande en arrière-plan
+  ai --fix-perms           Rétablit les droits du dossier partagé
+  ai --version             Affiche la version installée
+EOF_USAGE
+}
+
+case "${1:-}" in
+  "") exec agent-ia-enter --no-workdir ;;
+  -h|--help) usage ;;
+  --version) exec agent-ws --version ;;
+  --fix-perms) exec agent-fix-perms ;;
+  --bg)
+    shift
+    if [[ $# -eq 0 ]]; then
+      echo "Erreur : aucune commande après --bg." >&2
+      exit 1
+    fi
+    # agent-ia-enter reste au premier plan le temps que sudo demande le mot de passe, puis détache
+    AGENT_WS_DETACH=1 exec agent-ia-enter --no-workdir -- "$@"
+    ;;
+  *) exec agent-ia-enter --no-workdir -- "$@" ;;
+esac

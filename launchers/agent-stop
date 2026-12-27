@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Arrête le conteneur et la session de l'utilisateur IA.
+set -Eeuo pipefail
+
+usage() {
+  cat <<'EOF_USAGE'
+Usage: agent-stop [options]
+
+Arrête le conteneur Distrobox, les processus et la session de l'utilisateur IA.
+
+Options:
+  --box-only       Arrête uniquement le conteneur Distrobox
+  --session-only   Ferme uniquement les processus et la session utilisateur systemd
+  --fix-perms      Corrige les permissions du dossier partagé avant arrêt
+  -h, --help       Affiche cette aide
+EOF_USAGE
+}
+
+BOX_ONLY=0
+SESSION_ONLY=0
+FIX_PERMS=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --box-only) BOX_ONLY=1; shift ;;
+    --session-only) SESSION_ONLY=1; shift ;;
+    --fix-perms) FIX_PERMS=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Option inconnue : $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+if [[ "$BOX_ONLY" -eq 1 && "$SESSION_ONLY" -eq 1 ]]; then
+  echo "Erreur : --box-only et --session-only sont mutuellement exclusives." >&2
+  exit 1
+fi
+
+# shellcheck source=../lib/common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/agent-ws/common.sh"
+
+print_banner
+load_config
+
+if [[ "$FIX_PERMS" -eq 1 ]]; then
+  agent-fix-perms || true
+fi
+
+echo "Arrêt de l'environnement IA ($AGENT_USER)..."
+
+if [[ "$SESSION_ONLY" -eq 0 ]]; then
+  if command -v distrobox >/dev/null 2>&1; then
+    if [[ -d "$AGENT_RUNTIME" ]]; then
+      echo "- Arrêt du conteneur Distrobox '$BOX_NAME'..."
+      sudo -H -u "$AGENT_USER" env XDG_RUNTIME_DIR="$AGENT_RUNTIME" distrobox stop -Y "$BOX_NAME" 2>/dev/null || true
+    fi
+  fi
+fi
+
+if [[ "$BOX_ONLY" -eq 0 ]]; then
+  echo "- Fermeture des processus résiduels pour l'utilisateur $AGENT_USER..."
+  sudo pkill -u "$AGENT_USER" 2>/dev/null || true
+
+  echo "- Clôture de la session systemd ($AGENT_USER)..."
+  sudo loginctl terminate-user "$AGENT_USER" 2>/dev/null || true
+fi
+
+echo "✓ Environnement IA arrêté."

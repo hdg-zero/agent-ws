@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Même cadre et même palette que les icônes de hdg-nm et hdg-audio. -->
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="#000000" stroke="#2b333a" stroke-width="8"/>
+  <!-- L'espace isolé, ouvert d'un seul côté : le dossier partagé -->
+  <path d="M 336 126 H 176 A 50 50 0 0 0 126 176 V 336 A 50 50 0 0 0 176 386 H 336" fill="none" stroke="#3c464f" stroke-width="50"/>
+  <!-- L'invite de l'agent -->
+  <path d="M 226 186 L 296 256 L 226 326" fill="none" stroke="#9fb6c6" stroke-width="50"/>
+  <circle cx="394" cy="256" r="32" fill="#eef1f4"/>
+</svg>

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Ouvre un terminal graphique de l'hôte en tant qu'utilisateur IA.
+# Usage : agent-shell [arguments du terminal...]
+set -Eeuo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/agent-ws/common.sh"
+
+print_banner
+load_config
+
+find_terminal
+case "$TERM_CMD" in
+  kitty) DIR_OPTION="--directory" ;;
+  konsole) DIR_OPTION="--workdir" ;;
+  *) DIR_OPTION="--working-directory" ;;
+esac
+
+ensure_agent_runtime
+leave_private_directory
+prepare_wayland host
+[[ -n "$AGENT_DISPLAY" ]] || die "agent-shell nécessite une session Wayland active."
+build_agent_env
+umask 0002
+
+exec sudo -H -u "$AGENT_USER" env "${AGENT_ENV[@]}" "$TERM_CMD" "$DIR_OPTION" "$AGENT_HOME" "$@"

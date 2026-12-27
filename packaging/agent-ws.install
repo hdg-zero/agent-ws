@@ -1,0 +1,23 @@
+post_install() {
+  if [ -e /etc/agent-ia-env.conf ]; then
+    post_upgrade
+  else
+    echo "Pour créer le compte de l'agent et son conteneur : agent-ws setup"
+  fi
+}
+
+post_upgrade() {
+  if [ -e /usr/local/lib/agent-ws ]; then
+    echo "Une ancienne copie dans /usr/local masque ce paquet. Pour la retirer, sans sudo :"
+    echo "  /usr/lib/agent-ws/scripts/setup-agent-ia-env-noninteractive.sh --update"
+  else
+    echo "Pour appliquer la mise à jour à ton installation : agent-ws setup --update"
+  fi
+}
+
+post_remove() {
+  if [ -e /etc/agent-ia-env.conf ]; then
+    echo "Le compte de l'agent, son conteneur et les projets partagés sont conservés."
+    echo "Pour les supprimer, réinstalle agent-ws puis lance : agent-ws uninstall"
+  fi
+}

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Rétablit les droits du groupe partagé sur le dossier de projets.
+set -Eeuo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/agent-ws/common.sh"
+
+load_config
+[[ -d "$SHARED_DIR" ]] || die "le dossier partagé '$SHARED_DIR' n'existe pas."
+
+echo "Vérification des permissions de '$SHARED_DIR' pour le groupe '$SHARED_GROUP'..."
+sudo python3 -I "$AGENT_WS_LIB/fix-shared-perms.py" "$SHARED_DIR" "$SHARED_GROUP" \
+  || die "certaines permissions n'ont pas pu être corrigées (voir ci-dessus)."
+echo "✓ Permissions à jour."

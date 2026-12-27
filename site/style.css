@@ -1,0 +1,104 @@
+/* « Verre noir » : mêmes valeurs que les autres sites hdg */
+:root {
+  --ground: #000;
+  --card: #080a0c;
+  --raised: #0c1013;
+  --hover: #11171c;
+  --edge: #1b2126;
+  --edge-strong: #2b333a;
+  --text: #eef1f4;
+  --text-2: #9aa6b0;
+  --text-3: #788691;
+  --accent: #9fb6c6;
+  --ink: #0a0e11;
+  --ok: #9fcbb0;
+  --warn: #e2bd8f;
+  --danger: #e8928c;
+  --radius: 14px;
+  --mono: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; background: var(--ground); }
+body { margin: 0; background: var(--ground); color: var(--text); font: 16px/1.6 Inter, system-ui, sans-serif; }
+a { color: var(--accent); }
+code, pre { font-family: var(--mono); font-size: .875em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.top { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; padding: 12px max(20px, calc((100vw - 1080px) / 2)); background: var(--ground); border-bottom: 1px solid var(--edge); }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; text-decoration: none; margin-right: auto; }
+nav { display: flex; gap: 18px; overflow-x: auto; }
+nav a { color: var(--text-2); text-decoration: none; font-size: 14px; white-space: nowrap; padding: 4px 0; }
+nav a:hover { color: var(--text); }
+
+main { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+section { padding: 56px 0; border-bottom: 1px solid var(--edge); }
+section > p { max-width: 68ch; color: var(--text-2); margin: 0 0 20px; }
+h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.15; letter-spacing: -.02em; max-width: 18ch; margin: 0 0 20px; text-wrap: balance; }
+h2 { font-size: 26px; letter-spacing: -.01em; margin: 0 0 8px; }
+h3 { font-size: 17px; margin: 0 0 8px; }
+footer { max-width: 1120px; margin: 0 auto; padding: 28px 20px 48px; color: var(--text-2); font-size: 14px; }
+
+button, .button { font: inherit; font-size: 14px; color: var(--text); background: var(--raised); border: 1px solid var(--edge-strong); border-radius: 999px; padding: 7px 15px; cursor: pointer; text-decoration: none; }
+button:hover, .button:hover { background: var(--hover); }
+.button.primary, button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--ink); }
+.actions, .chips { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 40px; align-items: center; }
+.hero p { max-width: 58ch; color: var(--text-2); margin: 0 0 24px; font-size: 18px; }
+.hero img { width: 100%; height: auto; display: block; }
+
+/* Accès de l'agent : un fil par ressource, coupé quand l'accès est fermé */
+.access { margin: 20px 0 0; padding: 6px 20px; list-style: none; background: var(--card); border: 1px solid var(--edge); border-radius: var(--radius); }
+.access li { display: grid; grid-template-columns: 72px minmax(170px, 1fr) 90px minmax(0, 1.7fr); gap: 4px 18px; align-items: center; padding: 13px 0; border-top: 1px solid var(--edge); }
+.access li:first-child { border-top: 0; }
+.access strong { font-weight: 600; }
+.access .state { font-size: 14px; font-weight: 600; }
+.access .why { color: var(--text-2); font-size: 14.5px; }
+.access [data-for] { display: none; }
+.access[data-mode="own"] [data-for="own"],
+.access[data-mode="restricted"] [data-for="restricted"],
+.access[data-mode="direct"] [data-for="direct"] { display: inline; }
+.wire { height: 2px; color: var(--edge-strong); background: linear-gradient(90deg, currentColor 0 38%, transparent 38% 62%, currentColor 62%); position: relative; }
+.wire::before, .wire::after { content: ""; position: absolute; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.wire::before { left: 0; }
+.wire::after { right: 0; }
+li.open .wire { background: currentColor; }
+li.open .wire, li.open .state { color: var(--danger); }
+li.wanted .wire { background: currentColor; }
+li.wanted .wire, li.wanted .state { color: var(--ok); }
+li.known .wire { background: currentColor; }
+li.known .wire, li.known .state { color: var(--warn); }
+
+.guide { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: guide; display: grid; gap: 14px; }
+.guide li { counter-increment: guide; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 6px 10px; }
+.guide li::before { content: counter(guide); color: var(--accent); font-weight: 600; }
+.guide p { margin: 0; }
+.command { grid-column: 2; display: flex; align-items: flex-start; gap: 10px; background: var(--card); border: 1px solid var(--edge); border-radius: var(--radius); padding: 10px 10px 10px 16px; }
+.command pre { flex: 1; min-width: 0; margin: 0; padding: 5px 0; overflow-x: auto; }
+[data-case] > h3 { margin-top: 28px; }
+.js [data-case]:not(.shown), .js [data-case] > h3 { display: none; }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 10px 18px 10px 0; border-top: 1px solid var(--edge); vertical-align: top; }
+td:first-child { white-space: nowrap; }
+td:last-child { color: var(--text-2); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 20px; }
+.card { background: var(--card); border: 1px solid var(--edge); border-radius: var(--radius); padding: 18px; }
+.cards + p { margin-top: 20px; }
+.card p { color: var(--text-2); margin: 0; font-size: 15px; }
+
+@media (max-width: 760px) {
+  section { padding: 40px 0; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .hero img { max-width: 200px; order: -1; }
+  .access { padding: 4px 16px; }
+  .access li { grid-template-columns: minmax(0, 1fr) auto; }
+  .access .wire { display: none; }
+  .access .why { grid-column: 1 / -1; }
+  td { display: block; padding: 0; border: 0; }
+  td:first-child { white-space: normal; padding-top: 12px; border-top: 1px solid var(--edge); }
+  td:last-child { padding: 2px 0 12px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
