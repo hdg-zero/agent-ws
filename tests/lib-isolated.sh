@@ -83,12 +83,14 @@ useradd -m "$MAIN"
 
 FAILED=0
 check() {
-  local desc="$1"
+  local desc="$1" output
   shift
-  if "$@" >/dev/null 2>&1; then
+  if output="$("$@" 2>&1)"; then
     echo "✓ $desc"
   else
     echo "❌ $desc" >&2
+    # Distingue un vrai défaut d'un programme absent de la machine de test
+    if [[ -n "$output" ]]; then printf '%s\n' "$output" | head -5 | sed 's/^/    /' >&2; fi
     FAILED=$((FAILED + 1))
   fi
 }

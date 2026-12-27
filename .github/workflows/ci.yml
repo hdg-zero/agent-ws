@@ -25,7 +25,7 @@ jobs:
     steps:
       # Arch ne prend pas en charge les mises à jour partielles : tout est mis à jour.
       - name: Installer les paquets
-        run: pacman -Syu --noconfirm --needed acl actionlint desktop-file-utils git python shellcheck sudo
+        run: pacman -Syu --noconfirm --needed acl actionlint desktop-file-utils diffutils git python shellcheck sudo
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
