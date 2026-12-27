@@ -1,5 +1,33 @@
 # Utilisation quotidienne
 
+## Commande `agent-ws`
+
+```bash
+agent-ws terminal            # terminal dédié dans le conteneur
+agent-ws status              # état, conteneur et mémoire utilisée
+agent-ws doctor              # vérifie l'installation, sans rien modifier
+agent-ws stop                # arrête l'environnement
+agent-ws fix-perms           # rétablit les droits du dossier partagé
+agent-ws setup --update      # met à jour l'installation
+```
+
+L'entrée de menu « Agent IA » lance `agent-ws terminal`. Avec `kitty`, `foot` ou `alacritty`, la fenêtre porte la classe `agent-ws`, ce qui permet de lui associer une règle du compositeur.
+
+### État pour un script ou un shell de bureau
+
+`agent-ws status --json` lit l'état sans `sudo` et sans lancer Podman. Il se termine avec le code 0, ou 2 si agent-ws n'est pas configuré.
+
+```json
+{"version": "2.0.0", "configured": true, "state": "running", "agent_user": "agent", "agent_uid": 1001,
+ "box": "agent-ia", "shared_dir": "/srv/ia-projets", "wayland_mode": "restricted",
+ "memory_bytes": 1408409600, "memory_limit_bytes": 11811160064, "cpu_usec": 8915276476, "tasks": 315}
+```
+
+- `state` vaut `running` (conteneur actif), `idle` (conteneur arrêté, session de l'agent ouverte) ou `stopped`.
+- `memory_bytes` exclut le cache de fichiers. `cpu_usec` est un cumul : l'utilisation se calcule entre deux lectures.
+- Les quatre dernières valeurs sont `null` quand elles ne sont pas disponibles, ou sans limite pour `memory_limit_bytes`.
+- Sans configuration, seuls `version`, `configured` et `state` sont présents.
+
 ## Commandes principales
 
 ### Entrer dans le Distrobox

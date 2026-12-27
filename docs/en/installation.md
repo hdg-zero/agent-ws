@@ -10,9 +10,32 @@ The current script mainly targets:
 - network connectivity;
 - permissions to install packages and create users.
 
-## Recommended installation
+## Arch package
 
-The recommended path is the manual installation flow. It is the best way to understand:
+Each release contains a package and its checksum:
+
+```bash
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst
+```
+
+To also verify that the repository built the package: `gh attestation verify agent-ws-any.pkg.tar.zst --repo hdg-zero/agent-ws`.
+
+The package installs the commands and their dependencies. It creates neither the account nor the container, which the assistant then does:
+
+```bash
+agent-ws setup
+```
+
+Without options, `agent-ws setup` asks its questions. With options, it asks none and accepts those of the [non-interactive installation](#non-interactive-installation). The rest of this guide uses the scripts of a clone: `agent-ws setup` and `agent-ws uninstall` run the same ones.
+
+If you were already using a clone, see [Switch from a clone to the package](updating.md#switch-from-a-clone-to-the-package).
+
+## Understand before installing
+
+The manual installation is the best way to understand:
 
 - where the real security boundary is;
 - which permissions are being granted;
@@ -138,11 +161,14 @@ Useful options:
 
 - `--preferred-terminal NAME`: specifies the preferred terminal emulator (e.g. `foot`, `alacritty`, `kitty`, etc.).
 - `--wayland-mode restricted|direct`: `restricted` by default. `direct` gives access to the main socket, without filtering (see [Architecture](architecture.md#wayland-gui-flow)).
+- `--cpu-weight N` and `--memory-high VALUE`: the agent's [resource limits](architecture.md#resource-limits).
+- `--passwordless`: access to the agent account without a password, see [Security](security.md#passwordless-access). `--no-passwordless` removes it.
 - `--recreate-box`
 - `--skip-host-packages`
 - `--skip-launchers`
 - `--skip-subids`
 - `--skip-agent-runtime`
+- `--skip-host-config`
 
 ### Server without a graphical session
 
@@ -230,22 +256,33 @@ Then it waits for the real runtime to exist:
 
 It no longer creates this directory manually.
 
-### 7. Creates the Distrobox
+### 7. Prepares the host
+
+The script writes two files:
+
+- `/etc/tmpfiles.d/agent-ws.conf` creates the directory of the restricted Wayland socket at every boot;
+- `/etc/systemd/system/user-<uid-agent>.slice.d/50-agent-ws.conf` sets the agent's [resource limits](architecture.md#resource-limits).
+
+The interactive version also offers [passwordless access](security.md#passwordless-access) to the agent account, declined by default.
+
+### 8. Creates the Distrobox
 
 The Distrobox is created as the AI user, with `/srv/ia-projets` mounted to `/Projets`. It holds no reference to the graphical session: the launchers set up the display each time they start.
 
-### 8. Installs launchers
+### 9. Installs launchers
 
-The script writes:
+The script writes the following files. With the Arch package, it only writes the first one: the others are already in `/usr`.
 
 - `/etc/agent-ia-env.conf`
+- `/usr/local/bin/agent-ws`
 - `/usr/local/bin/agent-ia-enter`
 - `/usr/local/bin/agent-shell`
 - `/usr/local/bin/agent-run`
 - `/usr/local/bin/ai`
 - `/usr/local/bin/agent-fix-perms`
 - `/usr/local/bin/agent-stop`
-- `/usr/local/lib/agent-ws/`: shared launcher functions, permission repair, restricted Wayland socket, and shared Git setting
+- `/usr/local/lib/agent-ws/`: shared launcher functions, permission repair, status and diagnostics, restricted Wayland socket, shared Git setting, and setup scripts
+- `/usr/local/share/`: the "Agent IA" menu entry and its icon
 
 ## Manual installation of tools inside the container
 
@@ -261,6 +298,12 @@ sudo pacman -S --needed --noconfirm git curl wget base-devel nodejs npm python p
 ```
 
 ## Post-installation checks
+
+```bash
+agent-ws doctor
+```
+
+This command checks the accounts, permissions, limits, and display without changing anything. It gives the fix for each problem. The checks below let you verify the essential points yourself.
 
 ### Check that the AI user cannot read the main home directory
 
@@ -294,6 +337,8 @@ cd /Projets
 ```
 
 ## Uninstall
+
+With the Arch package, `agent-ws uninstall` runs these scripts. Then remove the package with `sudo pacman -Rs agent-ws`.
 
 Two variants are available:
 

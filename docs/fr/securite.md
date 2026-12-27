@@ -15,7 +15,7 @@ La séparation repose sur le compte Linux dédié et sur les permissions Unix. D
 | Son et micro de ta session | aucun (mode `restricted`) |
 | Internet, réseau local et services en écoute sur `localhost` | complet |
 | Liste des processus et leurs arguments | lecture |
-| Lanceurs et configuration dans `/usr/local` et `/etc` | lecture, ils appartiennent à root |
+| Lanceurs et configuration dans `/usr` et `/etc` | lecture, ils appartiennent à root |
 
 ## Projets partagés
 
@@ -52,6 +52,12 @@ L'agent dispose du même réseau que toi. Protège par un mot de passe les servi
 - Donne à l'agent des jetons dédiés, limités et révocables. Il peut lire tout ce que contient `/home/agent`.
 - Ne dépose pas de secret dans le dossier partagé.
 - Ne passe pas de secret en argument d'une commande : la liste des processus est visible.
+
+## Accès sans mot de passe
+
+Par défaut, `sudo` demande ton mot de passe pour passer au compte de l'agent. `agent-ws setup --update --passwordless` retire cette demande, pour le compte de l'agent seulement : root et les autres comptes restent protégés. La règle se trouve dans `/etc/sudoers.d/zz-agent-ws`, et `--no-passwordless` la supprime.
+
+En contrepartie, tout programme lancé dans ta session peut lire les données de l'agent, dont ses jetons, et agir à sa place. La séparation dans l'autre sens, celle qui protège ton compte, ne change pas.
 
 ## Quand utiliser une VM
 

@@ -1,5 +1,7 @@
 # Troubleshooting
 
+Start with `agent-ws doctor`: it checks the installation and gives the command that fixes each problem.
+
 ## `chmod /run/user/1000/libpod: operation not permitted`
 
 ### Likely cause
@@ -56,8 +58,10 @@ If the problem persists, check your session's socket, then the agent's:
 
 ```bash
 ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-python3 -I /usr/local/lib/agent-ws/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"; echo "code $?"
+python3 -I /usr/lib/agent-ws/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"; echo "code $?"
 ```
+
+Without the Arch package, replace `/usr/lib` with `/usr/local/lib`.
 
 - Code 0: the restricted socket responds.
 - Code 1: the displayed message gives the cause.
@@ -202,13 +206,15 @@ Remove and recreate the container with the setup script, especially if:
 
 ## Start over from scratch
 
-If trials have left too much intermediate state, the most reliable way is to delete the AI user completely and recreate the environment.
+If trials have left too much intermediate state, the most reliable way is to delete the AI user completely and recreate the environment. `agent-ws uninstall --all` does this and keeps your projects. If it fails, here are the equivalent commands:
 
 ```bash
 sudo loginctl disable-linger agent 2>/dev/null || true
 sudo loginctl terminate-user agent 2>/dev/null || true
 sudo pkill -u agent 2>/dev/null || true
-sudo rm -f /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-fix-perms /usr/local/bin/agent-stop /etc/agent-ia-env.conf
+sudo rm -f /usr/local/bin/{ai,agent-ws,agent-ia-enter,agent-shell,agent-run,agent-fix-perms,agent-stop}
+sudo rm -f /etc/agent-ia-env.conf /etc/tmpfiles.d/agent-ws.conf /etc/sudoers.d/zz-agent-ws
+sudo rm -f /etc/systemd/system/user-1001.slice.d/50-agent-ws.conf
 sudo rm -rf /usr/local/lib/agent-ws /run/agent-ws
 sudo userdel -r agent
 sudo rm -rf /home/agent /run/user/1001

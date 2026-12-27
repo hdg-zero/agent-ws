@@ -10,9 +10,32 @@ Le script actuel cible principalement :
 - connectivité réseau ;
 - les droits nécessaires pour installer des paquets et créer des comptes.
 
-## Installation recommandée
+## Paquet Arch
 
-Le parcours conseillé est l'installation manuelle. C'est la meilleure manière de comprendre :
+Chaque version publiée contient un paquet et sa somme de contrôle :
+
+```bash
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst
+```
+
+Pour vérifier aussi que le paquet a été construit par le dépôt : `gh attestation verify agent-ws-any.pkg.tar.zst --repo hdg-zero/agent-ws`.
+
+Le paquet installe les commandes et leurs dépendances. Il ne crée ni compte ni conteneur, ce que fait ensuite l'assistant :
+
+```bash
+agent-ws setup
+```
+
+`agent-ws setup` sans option pose ses questions. Avec des options, il n'en pose aucune et accepte celles de l'[installation non interactive](#installation-non-interactive). Le reste de ce guide emploie les scripts d'un clone : `agent-ws setup` et `agent-ws uninstall` lancent les mêmes.
+
+Si tu utilisais déjà un clone, voir [Passer d'un clone au paquet](mise-a-jour.md#passer-dun-clone-au-paquet).
+
+## Comprendre avant d'installer
+
+L'installation manuelle est la meilleure manière de comprendre :
 
 - où se situe la vraie frontière de sécurité ;
 - quels droits sont accordés ;
@@ -138,11 +161,14 @@ Options utiles :
 
 - `--preferred-terminal NAME` : spécifie le terminal préféré (par exemple `foot`, `alacritty`, `kitty`, etc.).
 - `--wayland-mode restricted|direct` : `restricted` par défaut. `direct` donne accès au socket principal, sans filtrage (voir [Architecture](architecture.md#flux-graphique-wayland)).
+- `--cpu-weight N` et `--memory-high VALEUR` : [limites de ressources](architecture.md#limites-de-ressources) de l'agent.
+- `--passwordless` : accès au compte de l'agent sans mot de passe, voir [Sécurité](securite.md#accès-sans-mot-de-passe). `--no-passwordless` le retire.
 - `--recreate-box`
 - `--skip-host-packages`
 - `--skip-launchers`
 - `--skip-subids`
 - `--skip-agent-runtime`
+- `--skip-host-config`
 
 ### Serveur sans session graphique
 
@@ -230,22 +256,33 @@ Puis il attend que le runtime réel existe :
 
 Il ne crée plus ce dossier à la main.
 
-### 7. Crée le Distrobox
+### 7. Prépare l'hôte
+
+Le script écrit deux fichiers :
+
+- `/etc/tmpfiles.d/agent-ws.conf` crée le dossier du socket Wayland restreint à chaque démarrage ;
+- `/etc/systemd/system/user-<uid-agent>.slice.d/50-agent-ws.conf` fixe les [limites de ressources](architecture.md#limites-de-ressources) de l'agent.
+
+La version interactive propose aussi un accès au compte de l'agent [sans mot de passe](securite.md#accès-sans-mot-de-passe), refusé par défaut.
+
+### 8. Crée le Distrobox
 
 Le Distrobox est créé comme utilisateur IA, avec `/srv/ia-projets` monté dans `/Projets`. Il ne contient aucune référence à la session graphique : les lanceurs préparent l'affichage à chaque démarrage.
 
-### 8. Installe les lanceurs
+### 9. Installe les lanceurs
 
-Le script écrit :
+Le script écrit les fichiers suivants. Avec le paquet Arch, seul le premier est écrit : les autres sont déjà dans `/usr`.
 
 - `/etc/agent-ia-env.conf`
+- `/usr/local/bin/agent-ws`
 - `/usr/local/bin/agent-ia-enter`
 - `/usr/local/bin/agent-shell`
 - `/usr/local/bin/agent-run`
 - `/usr/local/bin/ai`
 - `/usr/local/bin/agent-fix-perms`
 - `/usr/local/bin/agent-stop`
-- `/usr/local/lib/agent-ws/` : fonctions communes aux lanceurs, correction des permissions, socket Wayland restreint et réglage Git partagé
+- `/usr/local/lib/agent-ws/` : fonctions communes aux lanceurs, correction des permissions, état et diagnostic, socket Wayland restreint, réglage Git partagé et scripts d'installation
+- `/usr/local/share/` : entrée de menu « Agent IA » et son icône
 
 ## Installation manuelle des outils dans le conteneur
 
@@ -261,6 +298,12 @@ sudo pacman -S --needed --noconfirm git curl wget base-devel nodejs npm python p
 ```
 
 ## Vérifications après installation
+
+```bash
+agent-ws doctor
+```
+
+La commande vérifie les comptes, les permissions, les limites et l'affichage, sans rien modifier. Elle donne la correction de chaque problème. Les vérifications suivantes permettent de contrôler les points essentiels soi-même.
 
 ### Vérifier que l'utilisateur IA ne lit pas le home principal
 
@@ -295,6 +338,8 @@ cd /Projets
 
 ## Désinstallation
 
+Avec le paquet Arch, `agent-ws uninstall` lance ces scripts. Retire ensuite le paquet avec `sudo pacman -Rs agent-ws`.
+
 Deux variantes sont disponibles :
 
 - `scripts/uninstall-agent-ia-env.sh` : version interactive ;
@@ -312,7 +357,7 @@ Il permet de supprimer au choix :
 - le Distrobox ;
 - les lanceurs ;
 - l'accès à l'affichage Wayland ;
-- le fichier de configuration ;
+- le fichier de configuration, les limites de ressources et la règle `sudo` facultative ;
 - le dossier partagé ;
 - les sessions/processus de l'utilisateur IA ;
 - le runtime `/run/user/<uid-agent>` ;

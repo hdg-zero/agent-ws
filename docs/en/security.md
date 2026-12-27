@@ -15,7 +15,7 @@ The separation relies on the dedicated Linux account and on Unix permissions. Di
 | Your session's sound and microphone | none (`restricted` mode) |
 | Internet, local network, and services listening on `localhost` | full |
 | Process list and arguments | read |
-| Launchers and configuration in `/usr/local` and `/etc` | read, they belong to root |
+| Launchers and configuration in `/usr` and `/etc` | read, they belong to root |
 
 ## Shared projects
 
@@ -52,6 +52,12 @@ The agent has the same network as you. Protect services listening on `localhost`
 - Give the agent dedicated, limited, and revocable tokens. It can read everything in `/home/agent`.
 - Do not store secrets in the shared directory.
 - Do not pass a secret as a command argument: the process list is visible.
+
+## Passwordless access
+
+By default, `sudo` asks for your password to switch to the agent account. `agent-ws setup --update --passwordless` removes this prompt, for the agent account only: root and the other accounts stay protected. The rule is in `/etc/sudoers.d/zz-agent-ws`, and `--no-passwordless` deletes it.
+
+In return, any program running in your session can read the agent's data, including its tokens, and act in its place. The separation in the other direction, the one that protects your account, does not change.
 
 ## When to use a VM
 

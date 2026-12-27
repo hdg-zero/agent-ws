@@ -148,6 +148,23 @@ If Podman reuses the main account's runtime, you may see errors such as:
 chmod /run/user/1000/libpod: operation not permitted
 ```
 
+## Running without root
+
+The installation prepares everything that needs root: the agent's session (linger), the `/run/agent-ws` directory (`tmpfiles.d`), and the resource limits. In daily use, the launchers only use `sudo` to become the AI user. One exception remains: restarting the agent's session after `agent-ws stop`.
+
+## Resource limits
+
+systemd groups the agent and its containers in `user-<uid-agent>.slice`. Two settings prevent a build or a memory leak from freezing your session:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `--cpu-weight` | `50` | The agent gets half as much processor time as you when the machine is saturated, and everything that is idle otherwise. |
+| `--memory-high` | `75%` | Beyond this, the kernel slows the agent down and reclaims its memory, without killing processes. |
+
+```bash
+agent-ws setup --update --cpu-weight 100 --memory-high infinity   # no limits
+```
+
 ## Realistic security assumptions
 
 This architecture significantly improves isolation for AI-assisted development, but it remains below a VM.

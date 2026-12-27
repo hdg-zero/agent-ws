@@ -12,13 +12,19 @@ Voir [Passer de la version 0.x à la version 2](docs/fr/mise-a-jour.md#passer-de
 - Socket Wayland restreint : les applications de l'agent ne peuvent plus capturer l'écran, simuler le clavier ni lire le presse-papiers en arrière-plan.
 - `--wayland-mode direct`, pour les compositeurs sans `security-context-v1`.
 - `ai --version`.
+- Commande `agent-ws` : `terminal`, `status` (dont `--json`, sans `sudo`), `doctor`, `stop`, `fix-perms`, `setup` et `uninstall`.
+- Paquet Arch, joint à chaque publication avec sa somme de contrôle et son attestation.
+- Entrée de menu « Agent IA » et son icône. La fenêtre du terminal porte la classe `agent-ws`.
+- Limites de ressources de l'agent, réglables avec `--cpu-weight` et `--memory-high`.
+- `--passwordless`, facultatif : accès au compte de l'agent, et à lui seul, sans mot de passe.
 - Tests d'installation, de mise à jour, de permissions, d'affichage et de désinstallation dans un environnement isolé.
 - Guide de sécurité, guide de contribution, site du projet et intégration continue.
 
 ### Modifié
 - Un redémarrage du compositeur ne demande plus de recréer le conteneur.
 - L'agent n'a plus aucun droit sur le socket Wayland principal.
-- Les lanceurs sont des fichiers du dépôt, et leurs fonctions communes sont dans `/usr/local/lib/agent-ws`.
+- Les lanceurs sont des fichiers du dépôt. Avec le paquet, ils sont dans `/usr`, sinon dans `/usr/local`.
+- Le dossier du socket restreint est créé au démarrage : les lanceurs n'ont plus besoin de root, sauf après `agent-stop`.
 - `agent-fix-perms` vérifie tout en un seul passage, ne corrige que ce qui doit l'être et indique le nombre d'éléments corrigés.
 - `core.sharedRepository` ne concerne plus que le dossier partagé pour l'utilisateur principal.
 - `uninstall --all` conserve les projets et leur groupe. `--remove-shared-dir` les supprime.

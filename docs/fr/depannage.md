@@ -1,5 +1,7 @@
 # Dépannage
 
+Commence par `agent-ws doctor` : il vérifie l'installation et donne la commande qui corrige chaque problème.
+
 ## `chmod /run/user/1000/libpod: operation not permitted`
 
 ### Cause probable
@@ -56,8 +58,10 @@ Si le problème persiste, vérifie le socket de ta session, puis celui de l'agen
 
 ```bash
 ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-python3 -I /usr/local/lib/agent-ws/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"; echo "code $?"
+python3 -I /usr/lib/agent-ws/wayland-sandbox.py "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "/run/agent-ws/$WAYLAND_DISPLAY"; echo "code $?"
 ```
+
+Sans le paquet Arch, remplace `/usr/lib` par `/usr/local/lib`.
 
 - Code 0 : le socket restreint répond.
 - Code 1 : le message affiché donne la cause.
@@ -202,13 +206,15 @@ Supprime puis recrée le conteneur avec le script d'installation, surtout si :
 
 ## Repartir de zéro
 
-Si les essais ont laissé trop d'état intermédiaire, le plus fiable est de supprimer entièrement l'utilisateur IA puis de recréer l'environnement.
+Si les essais ont laissé trop d'état intermédiaire, le plus fiable est de supprimer entièrement l'utilisateur IA puis de recréer l'environnement. `agent-ws uninstall --all` le fait en conservant les projets. S'il échoue, voici les commandes équivalentes :
 
 ```bash
 sudo loginctl disable-linger agent 2>/dev/null || true
 sudo loginctl terminate-user agent 2>/dev/null || true
 sudo pkill -u agent 2>/dev/null || true
-sudo rm -f /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-fix-perms /usr/local/bin/agent-stop /etc/agent-ia-env.conf
+sudo rm -f /usr/local/bin/{ai,agent-ws,agent-ia-enter,agent-shell,agent-run,agent-fix-perms,agent-stop}
+sudo rm -f /etc/agent-ia-env.conf /etc/tmpfiles.d/agent-ws.conf /etc/sudoers.d/zz-agent-ws
+sudo rm -f /etc/systemd/system/user-1001.slice.d/50-agent-ws.conf
 sudo rm -rf /usr/local/lib/agent-ws /run/agent-ws
 sudo userdel -r agent
 sudo rm -rf /home/agent /run/user/1001
