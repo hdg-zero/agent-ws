@@ -69,7 +69,7 @@ EOF
     fi
   fi
 
-  if ask_yes_no "Supprimer les lanceurs /usr/local/bin/agent-ia-enter, /usr/local/bin/agent-shell, /usr/local/bin/agent-run, /usr/local/bin/ai, /usr/local/bin/agent-fix-perms et /usr/local/bin/agent-stop ?" "y"; then
+  if ask_yes_no "Supprimer les lanceurs installés dans /usr/local, avec leur entrée de menu ?" "y"; then
     uninstall_remove_launchers
   fi
 
@@ -95,7 +95,7 @@ EOF
 
   # En dernier : après un échec, le script peut être relancé avec les mêmes valeurs
   if [[ -f "$CONFIG_FILE" ]]; then
-    if ask_yes_no "Supprimer $CONFIG_FILE ?" "y"; then
+    if ask_yes_no "Supprimer $CONFIG_FILE, les limites de ressources et la règle sudo d'agent-ws ?" "y"; then
       uninstall_remove_config
     fi
   fi
@@ -108,7 +108,7 @@ EOF
   getent passwd $AGENT_USER
   getent group $SHARED_GROUP
   ls -ld $SHARED_DIR
-  ls -l /usr/local/bin/agent-ia-enter /usr/local/bin/agent-shell /usr/local/bin/agent-run /usr/local/bin/ai /usr/local/bin/agent-fix-perms /usr/local/bin/agent-stop
+  command -v ai agent-ws
 
 Les paquets hôte podman, distrobox et acl ne sont pas désinstallés automatiquement, car ils peuvent être utilisés par autre chose.
 EOF

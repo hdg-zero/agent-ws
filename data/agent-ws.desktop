@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Agent IA
+GenericName=Terminal de l'agent IA
+GenericName[en]=AI agent terminal
+Comment=Ouvrir un shell dans l'espace de travail isolé de l'agent
+Comment[en]=Open a shell in the agent's isolated workspace
+Exec=agent-ws terminal
+Icon=agent-ws
+Terminal=false
+Categories=Development;
+Keywords=agent;ia;ai;distrobox;conteneur;sandbox;
+StartupWMClass=agent-ws

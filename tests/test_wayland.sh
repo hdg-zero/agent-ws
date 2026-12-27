@@ -67,6 +67,14 @@ run_gui agent-shell
 check "agent-shell ouvre le terminal" grep -qx "terminal wayland-agent-ws-host" /tmp/out
 check "L'agent ne peut pas remplacer le socket" bash -c "! setpriv --reuid=$BOT --regid=$BOT --init-groups rm -f /run/agent-ws/wayland-1"
 
+run_gui agent-ws doctor
+check "doctor confirme l'affichage restreint" grep -qx "✓ affichage restreint géré par le compositeur" /tmp/out
+check "doctor confirme l'absence d'accès à la session" grep -qx "✓ aucun accès de l'agent à ta session" /tmp/out
+setfacl -m "u:$BOT:x" "$MAIN_RUNTIME"
+run_gui agent-ws doctor
+check "doctor signale un accès restant" grep -qF "setfacl -x u:$BOT $MAIN_RUNTIME" /tmp/out
+setfacl -x "u:$BOT" "$MAIN_RUNTIME"
+
 echo "=== 2. Redémarrage du compositeur ==="
 compositor
 check "Le processus de maintien s'arrête avec le compositeur" bash -c "! kill -0 $PID"
@@ -110,6 +118,8 @@ check "Un avertissement l'explique" grep -q "affichage graphique désactivé" /t
 check "Le socket principal reste inaccessible" agent_blind "$RAW"
 run_gui agent-shell
 check "agent-shell signale l'absence d'affichage" test "$RC" -ne 0
+run_gui agent-ws doctor
+check "doctor signale le compositeur" grep -qF "ne propose pas security-context-v1" /tmp/out
 run "$NONINT" --launchers-only --wayland-mode direct
 run_gui ai printenv WAYLAND_DISPLAY
 check "Mode direct : affichage disponible" agent_sees xdg_wm_base "$(link box)"

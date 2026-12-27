@@ -16,7 +16,7 @@ EOF_USAGE
 case "${1:-}" in
   "") exec agent-ia-enter --no-workdir ;;
   -h|--help) usage ;;
-  --version) echo "agent-ws $(< /usr/local/lib/agent-ws/VERSION)" ;;
+  --version) exec agent-ws --version ;;
   --fix-perms) exec agent-fix-perms ;;
   --bg)
     shift

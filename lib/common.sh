@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# Fonctions communes aux lanceurs. Installé dans /usr/local/lib/agent-ws.
+# Fonctions communes aux lanceurs. Installé dans /usr/lib/agent-ws par le paquet Arch, ou dans
+# /usr/local/lib/agent-ws par le script d'installation.
 
-AGENT_WS_LIB="/usr/local/lib/agent-ws"
+AGENT_WS_LIB="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_WS_CONFIG="/etc/agent-ia-env.conf"
 AGENT_WS_RUN="/run/agent-ws"
 
@@ -27,6 +28,14 @@ load_config() {
   AGENT_UID="$(id -u "$AGENT_USER")" || die "utilisateur introuvable : $AGENT_USER"
   AGENT_HOME="$(getent passwd "$AGENT_USER" | cut -d: -f6)"
   AGENT_RUNTIME="/run/user/$AGENT_UID"
+}
+
+# Terminal graphique de l'hôte, dans TERM_CMD : celui de la configuration, sinon le premier trouvé.
+find_terminal() {
+  for TERM_CMD in "${PREFERRED_TERMINAL:-}" foot alacritty kitty gnome-terminal konsole xfce4-terminal; do
+    if [[ -n "$TERM_CMD" ]] && command -v "$TERM_CMD" >/dev/null 2>&1; then return 0; fi
+  done
+  die "aucun terminal graphique compatible (foot, alacritty, kitty, gnome-terminal, konsole, xfce4-terminal)."
 }
 
 # Le runtime disparaît après agent-stop : le recréer si nécessaire.
@@ -99,6 +108,7 @@ prepare_wayland() {
     # Retire l'accès direct laissé par les versions 0.x
     setfacl -x "u:$AGENT_USER" "$source" "$(dirname "$source")" 2>/dev/null || true
     target="$AGENT_WS_RUN/$(basename "$source")"
+    # Créé au démarrage par systemd-tmpfiles, sauf sur une installation qui n'a pas été mise à jour
     if [[ ! -d "$AGENT_WS_RUN" ]]; then
       sudo install -d -m 2750 -o "$MAIN_USER" -g "$AGENT_USER" "$AGENT_WS_RUN"
     fi

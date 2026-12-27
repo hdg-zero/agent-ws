@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 
 # shellcheck source=../lib/common.sh
-source /usr/local/lib/agent-ws/common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/agent-ws/common.sh"
 
 print_banner
 load_config

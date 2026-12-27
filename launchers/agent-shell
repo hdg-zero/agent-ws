@@ -4,19 +4,12 @@
 set -Eeuo pipefail
 
 # shellcheck source=../lib/common.sh
-source /usr/local/lib/agent-ws/common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/agent-ws/common.sh"
 
 print_banner
 load_config
 
-TERM_CMD=""
-for candidate in "${PREFERRED_TERMINAL:-}" foot alacritty kitty gnome-terminal konsole xfce4-terminal; do
-  if [[ -n "$candidate" ]] && command -v "$candidate" >/dev/null 2>&1; then
-    TERM_CMD="$candidate"
-    break
-  fi
-done
-[[ -n "$TERM_CMD" ]] || die "aucun terminal graphique compatible (foot, alacritty, kitty, gnome-terminal, konsole, xfce4-terminal)."
+find_terminal
 case "$TERM_CMD" in
   kitty) DIR_OPTION="--directory" ;;
   konsole) DIR_OPTION="--workdir" ;;

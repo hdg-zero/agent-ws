@@ -21,6 +21,7 @@ step_create_distrobox_interactive() {
 }
 
 main() {
+  local passwordless=n
   require_not_root
   load_existing_setup_values
   set_default_setup_values
@@ -91,11 +92,25 @@ main() {
 
   write_config_file
 
-  if confirm_step "7. Création du Distrobox" "Crée $BOX_NAME comme $AGENT_USER avec $SHARED_DIR monté dans /Projets."; then
+  if confirm_step "7. Intégration à l'hôte" "Prépare le dossier du socket Wayland et limite l'agent : priorité processeur $AGENT_CPU_WEIGHT, mémoire $AGENT_MEMORY_HIGH."; then
+    setup_configure_host
+  fi
+
+  echo "Facultatif : passer au compte $AGENT_USER sans mot de passe permet de lancer ses applications depuis un menu ou un raccourci."
+  echo "En contrepartie, tout programme de ta session accède aux données de l'agent, dont ses jetons."
+  # /etc/sudoers.d n'est lisible que par root
+  if run_sudo test -e "$AGENT_WS_SUDOERS"; then passwordless=y; fi
+  if ask_yes_no "Autoriser cet accès sans mot de passe ?" "$passwordless"; then
+    setup_configure_sudo 1
+  else
+    setup_configure_sudo 0
+  fi
+
+  if confirm_step "8. Création du Distrobox" "Crée $BOX_NAME comme $AGENT_USER avec $SHARED_DIR monté dans /Projets."; then
     step_create_distrobox_interactive
   fi
 
-  if confirm_step "8. Lanceurs" "Installe agent-ia-enter, agent-shell, agent-run, ai, agent-fix-perms et agent-stop."; then
+  if confirm_step "9. Lanceurs" "Installe agent-ws, ai et les commandes agent-*, avec l'entrée de menu."; then
     setup_install_launchers
   fi
 
@@ -105,13 +120,12 @@ main() {
 
 Commandes utiles :
 
-  agent-ia-enter
-  agent-shell
-  agent-run <commande>
-  ai <commande>
-  ai --fix-perms
-  agent-fix-perms
-  agent-stop
+  ai                    ouvre un shell dans le conteneur
+  ai <commande>         y exécute une commande
+  agent-ws terminal     ouvre un terminal dédié
+  agent-ws status       affiche l'état
+  agent-ws doctor       vérifie l'installation
+  agent-ws stop         arrête l'environnement
 
 Dans le Distrobox :
 

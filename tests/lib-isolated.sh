@@ -15,7 +15,7 @@ if [[ "${1:-}" != "--inside" ]]; then
   STAGE="$(mktemp -d)"
   trap 'rm -rf "$STAGE"' EXIT
   mkdir "$STAGE/repo"
-  cp -R "$REPO_SRC/scripts" "$REPO_SRC/lib" "$REPO_SRC/launchers" "$STAGE/repo/"
+  cp -R "$REPO_SRC/scripts" "$REPO_SRC/lib" "$REPO_SRC/launchers" "$REPO_SRC/data" "$STAGE/repo/"
   cp "$TESTS_DIR/lib-isolated.sh" "$TESTS_DIR/fake-compositor.py" "$STAGE/"
   cp "$SELF" "$STAGE/test.sh"
   sudo unshare --mount --pid --fork --mount-proc \
@@ -37,6 +37,9 @@ cp "$STAGE/fake-compositor.py" /mnt/
 cp -a /etc /mnt/etc
 chmod -R a+rX /mnt/repo /mnt/fake-compositor.py
 mount --bind /mnt/etc /etc
+# Le paquet s'installe dans /usr : les écritures y restent en mémoire
+mkdir /mnt/usr /mnt/usr-work
+mount -t overlay -o lowerdir=/usr,upperdir=/mnt/usr,workdir=/mnt/usr-work overlay /usr
 for dir in /home /srv /usr/local /run /var/log /var/lib /var/db /var/spool/mail /Projets /tmp; do
   if [[ -d "$dir" ]]; then mount -t tmpfs -o mode=755 tmpfs "$dir"; fi
 done
@@ -107,7 +110,8 @@ run() {
 # shellcheck disable=SC2329
 reset_env() {
   userdel -r "$BOT" >/dev/null 2>&1 || true
-  rm -rf "$CONF" /usr/local/bin/* /usr/local/lib/agent-ws /run/agent-ws
+  rm -rf "$CONF" /usr/local/{bin,share}/* /usr/local/lib/agent-ws /run/agent-ws \
+    /etc/tmpfiles.d/agent-ws.conf /etc/sudoers.d/zz-agent-ws /etc/systemd/system/user-*.slice.d
 }
 finish() {
   echo "======================================="

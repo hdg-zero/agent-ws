@@ -5,18 +5,26 @@
 _LIB_AGENT_IA_ENV_LOADED=1
 
 _AGENT_WS_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-# Fichiers annexes installés sur l'hôte, propriété de root
+# Fichiers annexes : dans lib/ pour un clone, à côté de scripts/ une fois installés
+AGENT_WS_SOURCE="$_AGENT_WS_ROOT/lib"
+if [[ -f "$_AGENT_WS_ROOT/common.sh" ]]; then AGENT_WS_SOURCE="$_AGENT_WS_ROOT"; fi
+# Leur emplacement sur l'hôte, propriété de root. Le paquet Arch est prioritaire sur /usr/local.
+AGENT_WS_PACKAGE_DIR="/usr/lib/agent-ws"
 AGENT_WS_LIB_DIR="/usr/local/lib/agent-ws"
+if [[ -f "$AGENT_WS_PACKAGE_DIR/common.sh" ]]; then AGENT_WS_LIB_DIR="$AGENT_WS_PACKAGE_DIR"; fi
 # Socket Wayland restreint, voir lib/wayland-sandbox.py
 AGENT_WS_RUN_DIR="/run/agent-ws"
-AGENT_WS_LAUNCHERS=(agent-ia-enter agent-shell agent-run ai agent-fix-perms agent-stop)
+AGENT_WS_LAUNCHERS=(agent-ws agent-ia-enter agent-shell agent-run ai agent-fix-perms agent-stop)
+AGENT_WS_TMPFILES="/etc/tmpfiles.d/agent-ws.conf"
+# Lu après les règles habituelles (wheel) : la dernière règle sudo qui correspond l'emporte
+AGENT_WS_SUDOERS="/etc/sudoers.d/zz-agent-ws"
 
 bold() { printf "\033[1m%s\033[0m\n" "$*" >&2; }
 info() { printf "\n[INFO] %s\n" "$*" >&2; }
 warn() { printf "\n[ATTENTION] %s\n" "$*" >&2; }
 err() { printf "\n[ERREUR] %s\n" "$*" >&2; }
 
-print_agent_ws_banner() { cat "$_AGENT_WS_ROOT/lib/banner.txt" >&2; }
+print_agent_ws_banner() { cat "$AGENT_WS_SOURCE/banner.txt" >&2; }
 
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
@@ -62,6 +70,18 @@ validate_wayland_mode() {
   fi
 }
 
+# Valeurs écrites dans une unité systemd, voir systemd.resource-control(5).
+validate_limits() {
+  if [[ ! "$AGENT_CPU_WEIGHT" =~ ^[1-9][0-9]{0,4}$ ]] || (( AGENT_CPU_WEIGHT > 10000 )); then
+    err "Priorité processeur invalide : '$AGENT_CPU_WEIGHT'. Valeur attendue : 1 à 10000, 100 pour une priorité normale."
+    exit 1
+  fi
+  if [[ ! "$AGENT_MEMORY_HIGH" =~ ^([1-9][0-9]?%|100%|[1-9][0-9]*[MGT]|infinity)$ ]]; then
+    err "Plafond mémoire invalide : '$AGENT_MEMORY_HIGH'. Exemples : 75%, 8G, infinity."
+    exit 1
+  fi
+}
+
 validate_setup_values() {
   validate_identifier "Nom de l'utilisateur principal" "$MAIN_USER"
   validate_identifier "Nom d'utilisateur IA" "$AGENT_USER"
@@ -70,6 +90,7 @@ validate_setup_values() {
   validate_identifier "Terminal graphique préféré" "$PREFERRED_TERMINAL"
   validate_image "$BOX_IMAGE"
   validate_wayland_mode "$WAYLAND_MODE"
+  validate_limits
   validate_shared_dir "$SHARED_DIR"
 }
 
@@ -153,6 +174,8 @@ set_default_setup_values() {
   BOX_IMAGE="${BOX_IMAGE:-docker.io/library/archlinux:latest}"
   WAYLAND_MODE="${WAYLAND_MODE:-restricted}"
   PREFERRED_TERMINAL="${PREFERRED_TERMINAL:-foot}"
+  AGENT_CPU_WEIGHT="${AGENT_CPU_WEIGHT:-50}"
+  AGENT_MEMORY_HIGH="${AGENT_MEMORY_HIGH:-75%}"
   CONFIG_FILE="${CONFIG_FILE:-/etc/agent-ia-env.conf}"
 }
 
@@ -163,7 +186,7 @@ load_existing_setup_values() {
   local config_file="${CONFIG_FILE:-/etc/agent-ia-env.conf}" key value
   [[ -r "$config_file" ]] || return 0
   for key in MAIN_USER AGENT_USER SHARED_GROUP SHARED_DIR BOX_NAME BOX_IMAGE \
-    WAYLAND_MODE WAYLAND_LEGACY_MOUNT PREFERRED_TERMINAL; do
+    WAYLAND_MODE WAYLAND_LEGACY_MOUNT PREFERRED_TERMINAL AGENT_CPU_WEIGHT AGENT_MEMORY_HIGH; do
     if [[ -n "${!key:-}" ]]; then continue; fi
     # Sous-shell : le fichier ne modifie aucune autre variable du script
     # shellcheck disable=SC1090
@@ -211,6 +234,8 @@ WAYLAND_LEGACY_MOUNT="${WAYLAND_LEGACY_MOUNT:-}"
 AGENT_UID="$AGENT_UID"
 AGENT_RUNTIME="$AGENT_RUNTIME"
 PREFERRED_TERMINAL="${PREFERRED_TERMINAL:-foot}"
+AGENT_CPU_WEIGHT="$AGENT_CPU_WEIGHT"
+AGENT_MEMORY_HIGH="$AGENT_MEMORY_HIGH"
 EOF_CONF
   run_sudo install -m 0644 "$tmp" "$config_file"
   rm -f "$tmp"
@@ -244,6 +269,7 @@ Distrobox            : $BOX_NAME
 Image                : $BOX_IMAGE
 Mode Wayland         : $WAYLAND_MODE
 Terminal préféré     : $PREFERRED_TERMINAL
+Limites de l'agent   : priorité processeur $AGENT_CPU_WEIGHT, mémoire $AGENT_MEMORY_HIGH
 EOF_SUM
 }
 
@@ -314,7 +340,7 @@ setup_configure_agent_profiles() {
   agent_home="$(getent passwd "$AGENT_USER" 2>/dev/null | cut -d: -f6)"
   [[ -z "$agent_home" ]] && agent_home="/home/$AGENT_USER"
 
-  portal_block="$(< "$_AGENT_WS_ROOT/lib/start-portal.sh")"
+  portal_block="$(< "$AGENT_WS_SOURCE/start-portal.sh")"
 
   # shellcheck disable=SC2016
   if ! run_sudo -H -u "$AGENT_USER" env HOME="$agent_home" bash -c '
@@ -366,7 +392,13 @@ setup_configure_git_sharing() {
   run_as_agent git config --global core.sharedRepository group \
     || warn "core.sharedRepository n'a pas pu être configuré pour $AGENT_USER."
 
-  run_sudo install -D -m 0644 "$_AGENT_WS_ROOT/lib/git-shared.conf" "$AGENT_WS_LIB_DIR/git-shared.conf"
+  if [[ "$AGENT_WS_LIB_DIR" != "$AGENT_WS_PACKAGE_DIR" && ! "$AGENT_WS_SOURCE" -ef "$AGENT_WS_LIB_DIR" ]]; then
+    run_sudo install -D -m 0644 "$AGENT_WS_SOURCE/git-shared.conf" "$AGENT_WS_LIB_DIR/git-shared.conf"
+  fi
+  configure_main_git
+}
+
+configure_main_git() {
   run_sudo -H -u "$MAIN_USER" git config --global \
     "includeIf.gitdir:${SHARED_DIR%/}/.path" "$AGENT_WS_LIB_DIR/git-shared.conf" \
     || warn "Le partage Git n'a pas pu être configuré pour $MAIN_USER."
@@ -382,7 +414,7 @@ setup_setup_shared_dir() {
   run_sudo usermod -aG "$SHARED_GROUP" "$MAIN_USER"
   run_sudo usermod -aG "$SHARED_GROUP" "$AGENT_USER"
   run_sudo mkdir -p "$SHARED_DIR"
-  if ! run_sudo python3 -I "$_AGENT_WS_ROOT/lib/fix-shared-perms.py" "$SHARED_DIR" "$SHARED_GROUP"; then
+  if ! run_sudo python3 -I "$AGENT_WS_SOURCE/fix-shared-perms.py" "$SHARED_DIR" "$SHARED_GROUP"; then
     warn "Certaines permissions de $SHARED_DIR n'ont pas pu être corrigées (voir ci-dessus)."
   fi
 }
@@ -466,15 +498,75 @@ setup_create_distrobox() {
   fi
 }
 
+# Écrit l'entrée standard dans un fichier de l'hôte, propriété de root. Usage : ... <chemin> <droits>
+install_host_file() {
+  local tmp
+  tmp="$(_make_temp)"
+  cat > "$tmp"
+  run_sudo install -D -m "$2" "$tmp" "$1"
+  rm -f "$tmp"
+}
+
+reload_systemd() {
+  if [[ -d /run/systemd/system ]]; then run_sudo systemctl daemon-reload || true; fi
+}
+
+# Dossier du socket restreint et limites de l'agent. Ils sont prêts dès le démarrage : les lanceurs
+# n'ont ensuite plus besoin de root, seulement de devenir l'utilisateur IA.
+setup_configure_host() {
+  install_host_file "$AGENT_WS_TMPFILES" 0644 <<EOF_TMPFILES
+# Installé par agent-ws : dossier du socket Wayland restreint
+d $AGENT_WS_RUN_DIR 2750 $MAIN_USER $AGENT_USER -
+EOF_TMPFILES
+  run_sudo systemd-tmpfiles --create "$AGENT_WS_TMPFILES" \
+    || warn "$AGENT_WS_RUN_DIR sera créé au premier lancement."
+
+  # Au-delà de MemoryHigh, le noyau ralentit l'agent et récupère sa mémoire, sans tuer de processus
+  install_host_file "/etc/systemd/system/user-$AGENT_UID.slice.d/50-agent-ws.conf" 0644 <<EOF_SLICE
+# Installé par agent-ws. Réglage : agent-ws setup --update --cpu-weight N --memory-high VALEUR
+[Slice]
+CPUWeight=$AGENT_CPU_WEIGHT
+MemoryHigh=$AGENT_MEMORY_HIGH
+EOF_SLICE
+  reload_systemd
+}
+
+# Accès sans mot de passe au compte de l'agent, et à lui seul. Désactivé par défaut : tout programme
+# lancé par l'utilisateur principal atteint alors les données de l'agent, dont ses jetons.
+setup_configure_sudo() {
+  local tmp
+  if [[ "$1" -eq 0 ]]; then
+    run_sudo rm -f "$AGENT_WS_SUDOERS"
+    return 0
+  fi
+  tmp="$(_make_temp)"
+  printf "# Installé par agent-ws\n%s ALL=(%s) NOPASSWD: ALL\n" "$MAIN_USER" "$AGENT_USER" > "$tmp"
+  # Un fichier invalide rendrait sudo inutilisable
+  if run_sudo visudo -cqf "$tmp"; then
+    run_sudo install -D -m 0440 "$tmp" "$AGENT_WS_SUDOERS"
+  else
+    warn "Règle sudo refusée par visudo : elle n'a pas été installée."
+  fi
+  rm -f "$tmp"
+}
+
+remove_local_files() {
+  run_sudo rm -rf -- /usr/local/lib/agent-ws
+  run_sudo rm -f -- "${AGENT_WS_LAUNCHERS[@]/#//usr/local/bin/}" \
+    /usr/local/share/applications/agent-ws.desktop \
+    /usr/local/share/icons/hicolor/scalable/apps/agent-ws.svg
+}
+
 setup_install_launchers() {
-  local file
   command_exists python3 || { err "python3 est nécessaire aux lanceurs."; exit 1; }
-  for file in VERSION banner.txt common.sh start-portal.sh fix-shared-perms.py wayland-sandbox.py git-shared.conf; do
-    run_sudo install -D -m 0644 "$_AGENT_WS_ROOT/lib/$file" "$AGENT_WS_LIB_DIR/$file"
-  done
-  for file in "${AGENT_WS_LAUNCHERS[@]}"; do
-    run_sudo install -D -m 0755 "$_AGENT_WS_ROOT/launchers/$file" "/usr/local/bin/$file"
-  done
+  if [[ "$AGENT_WS_LIB_DIR" == "$AGENT_WS_PACKAGE_DIR" ]]; then
+    # /usr/local/bin passe avant /usr/bin : une ancienne copie masquerait le paquet
+    info "Lanceurs fournis par le paquet Arch. Les copies de /usr/local sont retirées."
+    remove_local_files
+    if command_exists git; then configure_main_git; fi
+  elif [[ ! "$AGENT_WS_SOURCE" -ef "$AGENT_WS_LIB_DIR" ]]; then
+    run_sudo bash "$_AGENT_WS_ROOT/scripts/install-files.sh" "" /usr/local
+  fi
 }
 
 # --- FONCTIONS DE DÉSINSTALLATION (UNINSTALL) PARTAGÉES ---
@@ -527,12 +619,14 @@ uninstall_remove_distrobox() {
 }
 
 uninstall_remove_launchers() {
-  run_sudo rm -rf -- "$AGENT_WS_LIB_DIR"
+  remove_local_files
+  if [[ "$AGENT_WS_LIB_DIR" == "$AGENT_WS_PACKAGE_DIR" ]]; then
+    info "Les lanceurs viennent du paquet Arch. Pour les retirer : sudo pacman -Rs agent-ws"
+  fi
   if command_exists git && [[ -n "${MAIN_USER:-}" ]]; then
     run_sudo -H -u "$MAIN_USER" git config --global \
       --remove-section "includeIf.gitdir:${SHARED_DIR%/}/" 2>/dev/null || true
   fi
-  run_sudo rm -f "${AGENT_WS_LAUNCHERS[@]/#//usr/local/bin/}"
 }
 
 uninstall_remove_wayland_access() {
@@ -556,7 +650,9 @@ uninstall_remove_wayland_access() {
 
 uninstall_remove_config() {
   local cfg="${CONFIG_FILE:-/etc/agent-ia-env.conf}"
-  run_sudo rm -f "$cfg"
+  run_sudo rm -f "$cfg" "$AGENT_WS_TMPFILES" "$AGENT_WS_SUDOERS" \
+    /etc/systemd/system/user-*.slice.d/50-agent-ws.conf
+  reload_systemd
 }
 
 uninstall_remove_shared_dir() {

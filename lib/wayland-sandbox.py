@@ -176,9 +176,12 @@ def ensure(source, target):
 def main():
     parser = argparse.ArgumentParser(description="Crée un socket Wayland restreint.")
     parser.add_argument("source", help="socket du compositeur")
-    parser.add_argument("target", help="socket restreint à créer")
+    parser.add_argument("target", nargs="?",
+                        help="socket restreint à créer ; sans lui, vérifie seulement le compositeur")
     args = parser.parse_args()
     try:
+        if args.target is None:
+            return 0 if MANAGER in Client(args.source).globals else 3
         return ensure(args.source, args.target)
     except OSError as exc:
         print(f"Socket Wayland restreint impossible : {exc}", file=sys.stderr)

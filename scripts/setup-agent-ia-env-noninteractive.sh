@@ -15,6 +15,8 @@ ENSURE_SUBIDS=1
 PREPARE_AGENT_RUNTIME=1
 CREATE_DISTROBOX=1
 INSTALL_LAUNCHERS=1
+CONFIGURE_HOST=1
+PASSWORDLESS=""
 RECREATE_BOX=0
 
 usage() {
@@ -31,6 +33,11 @@ Options:
   --wayland-mode MODE  restricted (défaut) : affichage filtré par le compositeur
                        direct : accès complet, si security-context-v1 est absent
   --preferred-terminal NAME
+  --cpu-weight N       Priorité processeur de l'agent, 50 par défaut (100 : normale)
+  --memory-high VALEUR Mémoire au-delà de laquelle l'agent est ralenti, 75% par défaut
+                       (8G, 50%, ou infinity pour aucune limite)
+  --passwordless       Autorise l'accès au compte de l'agent sans mot de passe
+  --no-passwordless    Retire cette autorisation
   --recreate-box
   --update             Met à jour les lanceurs, umask 0002 et la config sur une installation existante
   --launchers-only     Installe ou met à jour uniquement les lanceurs
@@ -42,6 +49,7 @@ Options:
   --skip-agent-runtime
   --skip-distrobox
   --skip-launchers
+  --skip-host-config   Ne configure ni le dossier du socket ni les limites de ressources
   --help
 EOF
 }
@@ -60,6 +68,10 @@ parse_args() {
       --box-image) require_value "$@"; BOX_IMAGE="$2"; shift 2 ;;
       --wayland-mode) require_value "$@"; WAYLAND_MODE="$2"; shift 2 ;;
       --preferred-terminal) require_value "$@"; PREFERRED_TERMINAL="$2"; shift 2 ;;
+      --cpu-weight) require_value "$@"; AGENT_CPU_WEIGHT="$2"; shift 2 ;;
+      --memory-high) require_value "$@"; AGENT_MEMORY_HIGH="$2"; shift 2 ;;
+      --passwordless) PASSWORDLESS=1; shift ;;
+      --no-passwordless) PASSWORDLESS=0; shift ;;
       --recreate-box) RECREATE_BOX=1; shift ;;
       --update)
         INSTALL_HOST_PACKAGES=0
@@ -80,6 +92,7 @@ parse_args() {
         ENSURE_SUBIDS=0
         PREPARE_AGENT_RUNTIME=0
         CREATE_DISTROBOX=0
+        CONFIGURE_HOST=0
         INSTALL_LAUNCHERS=1
         shift
         ;;
@@ -94,6 +107,7 @@ parse_args() {
       --skip-wayland-acl) warn "$1 est ignorée : l'accès est accordé par les lanceurs."; shift ;;
       --skip-distrobox) CREATE_DISTROBOX=0; shift ;;
       --skip-launchers) INSTALL_LAUNCHERS=0; shift ;;
+      --skip-host-config) CONFIGURE_HOST=0; shift ;;
       --help) usage; exit 0 ;;
       *) err "Option inconnue : $1"; usage; exit 1 ;;
     esac
@@ -143,6 +157,8 @@ main() {
   fi
 
   write_config_file
+  run_step "$CONFIGURE_HOST" "Dossier du socket et limites de ressources" setup_configure_host
+  if [[ -n "$PASSWORDLESS" ]]; then setup_configure_sudo "$PASSWORDLESS"; fi
   run_step "$CREATE_DISTROBOX" "Création du Distrobox" step_create_distrobox_noninteractive
   run_step "$INSTALL_LAUNCHERS" "Installation des lanceurs" setup_install_launchers
 

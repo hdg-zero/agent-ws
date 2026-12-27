@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 # shellcheck source=../lib/common.sh
-source /usr/local/lib/agent-ws/common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../lib/agent-ws/common.sh"
 
 load_config
 [[ -d "$SHARED_DIR" ]] || die "le dossier partagé '$SHARED_DIR' n'existe pas."
