@@ -101,13 +101,15 @@
       <h3>Première installation</h3>
       <ol class="guide">
         <li>
-          <p>Clone le dépôt dans ton home, hors du futur dossier partagé.</p>
-          <div class="command"><pre>git clone https://github.com/hdg-zero/agent-ws.git
-cd agent-ws</pre></div>
+          <p>Installe le paquet Arch de la dernière version.</p>
+          <div class="command"><pre>curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst</pre></div>
         </li>
         <li>
           <p>Lance l'installation. Elle demande confirmation avant chaque étape.</p>
-          <div class="command"><pre>./scripts/setup-agent-ia-env.sh</pre></div>
+          <div class="command"><pre>agent-ws setup</pre></div>
         </li>
         <li>
           <p>Entre dans le conteneur, puis installe les outils dont tu as besoin. Tes projets sont dans /Projets.</p>
@@ -119,13 +121,15 @@ cd agent-ws</pre></div>
       <h3>Sans questions</h3>
       <ol class="guide">
         <li>
-          <p>Clone le dépôt dans ton home, hors du futur dossier partagé.</p>
-          <div class="command"><pre>git clone https://github.com/hdg-zero/agent-ws.git
-cd agent-ws</pre></div>
+          <p>Installe le paquet Arch de la dernière version.</p>
+          <div class="command"><pre>curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst</pre></div>
         </li>
         <li>
-          <p>Installe avec les valeurs par défaut. L'option --help liste les réglages.</p>
-          <div class="command"><pre>./scripts/setup-agent-ia-env-noninteractive.sh</pre></div>
+          <p>Une seule option suffit pour ne recevoir aucune question. L'option --help liste les réglages.</p>
+          <div class="command"><pre>agent-ws setup --agent-user agent</pre></div>
         </li>
       </ol>
     </div>
@@ -133,13 +137,16 @@ cd agent-ws</pre></div>
       <h3>Mise à jour</h3>
       <ol class="guide">
         <li>
-          <p>Récupère la nouvelle version, puis mets à jour. La configuration, les projets et le conteneur sont conservés.</p>
-          <div class="command"><pre>git pull
-./scripts/setup-agent-ia-env-noninteractive.sh --update</pre></div>
+          <p>Installe le nouveau paquet, puis applique la mise à jour. La configuration, les projets et le conteneur sont conservés.</p>
+          <div class="command"><pre>curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/agent-ws-any.pkg.tar.zst
+curl -LO https://github.com/hdg-zero/agent-ws/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+sudo pacman -U agent-ws-any.pkg.tar.zst
+agent-ws setup --update</pre></div>
         </li>
         <li>
-          <p>Vérifie la version installée.</p>
-          <div class="command"><pre>ai --version</pre></div>
+          <p>Vérifie l'installation.</p>
+          <div class="command"><pre>agent-ws doctor</pre></div>
         </li>
       </ol>
     </div>
@@ -148,7 +155,8 @@ cd agent-ws</pre></div>
       <ol class="guide">
         <li>
           <p>Supprime le compte, le conteneur et les commandes. Tes projets restent en place.</p>
-          <div class="command"><pre>./scripts/uninstall-agent-ia-env-noninteractive.sh --all</pre></div>
+          <div class="command"><pre>agent-ws uninstall --all
+sudo pacman -Rs agent-ws</pre></div>
         </li>
       </ol>
     </div>
@@ -164,8 +172,11 @@ cd agent-ws</pre></div>
         <tr><td><code>ai --bg &lt;commande&gt;</code></td><td>La détache du terminal et envoie sa sortie au journal.</td></tr>
         <tr><td><code>agent-shell</code></td><td>Ouvre un terminal de l'hôte sous le compte de l'agent.</td></tr>
         <tr><td><code>agent-run &lt;commande&gt;</code></td><td>Exécute une commande de l'hôte sous le compte de l'agent.</td></tr>
-        <tr><td><code>agent-fix-perms</code></td><td>Rétablit les droits du dossier partagé.</td></tr>
-        <tr><td><code>agent-stop</code></td><td>Arrête le conteneur et la session de l'agent.</td></tr>
+        <tr><td><code>agent-ws terminal</code></td><td>Ouvre un terminal dédié, comme l'entrée de menu « Agent IA ».</td></tr>
+        <tr><td><code>agent-ws status</code></td><td>Affiche l'état et la mémoire utilisée.</td></tr>
+        <tr><td><code>agent-ws doctor</code></td><td>Vérifie l'installation et donne les corrections.</td></tr>
+        <tr><td><code>agent-ws fix-perms</code></td><td>Rétablit les droits du dossier partagé.</td></tr>
+        <tr><td><code>agent-ws stop</code></td><td>Arrête le conteneur et la session de l'agent.</td></tr>
       </table>
     </div>
   </section>
